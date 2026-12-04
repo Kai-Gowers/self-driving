@@ -190,6 +190,11 @@ def setup_scene(world: World) -> Game:
 
 
 def main() -> None:
+    from panda3d.core import loadPrcFileData
+
+    # Ursina still compiles a few of its own GLSL shaders that macOS rejects;
+    # we don't use them, so hide those (expected) compile errors.
+    loadPrcFileData("", "notify-level-glgsg fatal")
     app = Ursina(title="Self-driving sim", borderless=False, development_mode=False)
     setup_scene(World())
     app.run()
