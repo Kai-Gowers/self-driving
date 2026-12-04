@@ -1,0 +1,195 @@
+"""Ursina front-end: draws the World and lets a human drive with the keyboard.
+
+The renderer only *reads* sim state; all physics happens in ``selfdrive.sim``.
+"""
+
+from __future__ import annotations
+
+import math
+import random
+
+import numpy as np
+from ursina import (
+    AmbientLight, Cone, Cylinder, DirectionalLight, Entity, Mesh, Text, Ursina,
+    Vec3, application, camera, color, held_keys, lerp, scene, time, window,
+)
+
+from ..sim.world import DT, World
+from .controls import read_controls
+
+ROAD_Y = 0.02
+MARK_Y = 0.04
+UP = (0.0, 1.0, 0.0)
+
+
+def _strip_mesh(left: np.ndarray, right: np.ndarray, y: float, quads) -> Mesh:
+    """Build a flat mesh of quads; quad k joins points quads[k] and quads[k]+1."""
+    n = len(left)
+    verts, tris = [], []
+    for i in quads:
+        j = (i + 1) % n
+        base = len(verts)
+        verts += [(left[i][0], y, left[i][1]), (right[i][0], y, right[i][1]),
+                  (right[j][0], y, right[j][1]), (left[j][0], y, left[j][1])]
+        tris += [(base, base + 2, base + 1), (base, base + 3, base + 2)]
+    return Mesh(vertices=verts, triangles=tris, normals=[UP] * len(verts))
+
+
+def _offset(track, d: float) -> np.ndarray:
+    return track.points + track.right_normals * d
+
+
+def build_track(track) -> None:
+    n = len(track.points)
+    half = track.width / 2
+    every = range(n)
+
+    Entity(model="plane", scale=(700, 1, 700), color=color.rgb32(88, 140, 70))
+    Entity(model=_strip_mesh(_offset(track, -half - 0.6), _offset(track, half + 0.6), ROAD_Y * 0.5,
+                             every), color=color.rgb32(150, 140, 120), double_sided=True)  # shoulder
+    Entity(model=_strip_mesh(_offset(track, -half), _offset(track, half), ROAD_Y, every),
+           color=color.rgb32(55, 55, 60), double_sided=True)
+
+    white, yellow = color.rgb32(235, 235, 235), color.rgb32(240, 200, 40)
+    for edge in (-half + 0.35, half - 0.35):  # solid edge lines
+        Entity(model=_strip_mesh(_offset(track, edge - 0.12), _offset(track, edge + 0.12), MARK_Y,
+                                 every), color=white, double_sided=True)
+    dashes = [i for i in every if (i // 3) % 2 == 0]  # 3 m dash, 3 m gap
+    Entity(model=_strip_mesh(_offset(track, -0.1), _offset(track, 0.1), MARK_Y, dashes),
+           color=yellow, double_sided=True)
+    Entity(model=_strip_mesh(_offset(track, -half), _offset(track, half), MARK_Y + 0.01, [0]),
+           color=white, double_sided=True)  # start/finish line
+
+
+def build_scenery(track, count: int = 140, seed: int = 7) -> None:
+    rng = random.Random(seed)
+    xs, zs = track.points[:, 0], track.points[:, 1]
+    lo_x, hi_x, lo_z, hi_z = xs.min() - 60, xs.max() + 60, zs.min() - 60, zs.max() + 60
+    placed = 0
+    while placed < count:
+        x, z = rng.uniform(lo_x, hi_x), rng.uniform(lo_z, hi_z)
+        if abs(track.project(x, z).lateral) < track.width / 2 + 4:
+            continue
+        h = rng.uniform(3, 6)
+        tree = Entity(position=(x, 0, z))
+        Entity(parent=tree, model=Cylinder(6, radius=0.25, height=h * 0.4), color=color.rgb32(100, 70, 40))
+        Entity(parent=tree, model=Cone(8, radius=h * 0.3, height=h * 0.75), y=h * 0.3,
+               color=color.rgb32(40, rng.randint(100, 140), 50))
+        placed += 1
+
+
+class CarModel(Entity):
+    """Boxy car. Its origin is the rear axle, matching the bicycle model."""
+
+    def __init__(self, wheelbase: float):
+        super().__init__()
+        body = color.rgb32(200, 40, 40)
+        Entity(parent=self, model="cube", scale=(1.8, 0.6, 4.2), position=(0, 0.6, wheelbase / 2), color=body)
+        Entity(parent=self, model="cube", scale=(1.6, 0.5, 2.0), position=(0, 1.15, wheelbase / 2 - 0.3),
+               color=color.rgb32(60, 70, 90))
+        self.front_wheels = []
+        wheel = Cylinder(12, radius=0.38, height=0.3, direction=(1, 0, 0))
+        for side in (-0.95, 0.95):
+            for z in (0.0, wheelbase):
+                pivot = Entity(parent=self, position=(side, 0.38, z))
+                Entity(parent=pivot, model=wheel, x=-0.15, color=color.rgb32(25, 25, 25))
+                if z > 0:
+                    self.front_wheels.append(pivot)
+
+    def sync(self, state) -> None:
+        self.position = (state.x, 0, state.z)
+        self.rotation_y = math.degrees(state.yaw)
+        for w in self.front_wheels:
+            w.rotation_y = math.degrees(state.steer)
+
+
+class Game(Entity):
+    def __init__(self, world: World):
+        super().__init__()
+        self.world = world
+        self.car_model = CarModel(world.car.params.wheelbase)
+        self.accumulator = 0.0
+        self.info = world.info()
+        self.top_down = False
+        self.hud = Text(position=window.top_left + Vec3(0.02, -0.02, 0), origin=(-0.5, 0.5), scale=1.1)
+        Text("Arrows/WASD drive   R reset   C camera   Esc quit",
+             position=window.bottom_left + Vec3(0.02, 0.03, 0), origin=(-0.5, -0.5), scale=0.9)
+        self.car_model.sync(world.car.state)
+        self._snap_camera()
+
+    def update(self):
+        throttle, steer = read_controls(held_keys)
+        self.accumulator += min(time.dt, 0.25)
+        while self.accumulator >= DT:
+            self.info = self.world.step(throttle, steer, DT)
+            self.accumulator -= DT
+        self.car_model.sync(self.world.car.state)
+        self._update_camera(min(1.0, time.dt * 5))
+        self._update_hud()
+
+    def input(self, key):
+        if key == "r":
+            self.info = self.world.reset()
+            self.car_model.sync(self.world.car.state)
+            self._snap_camera()
+        elif key == "c":
+            self.top_down = not self.top_down
+            self._snap_camera()
+        elif key == "escape":
+            application.quit()
+
+    def _camera_target(self):
+        s = self.world.car.state
+        car = Vec3(s.x, 0, s.z)
+        if self.top_down:
+            return car + Vec3(0, 70, -0.01), car
+        fwd = Vec3(math.sin(s.yaw), 0, math.cos(s.yaw))
+        return car - fwd * 11 + Vec3(0, 4.5, 0), car + fwd * 4 + Vec3(0, 1, 0)
+
+    def _snap_camera(self):
+        self._update_camera(1.0)
+
+    def _update_camera(self, t: float):
+        pos, look = self._camera_target()
+        camera.position = lerp(camera.position, pos, t)
+        d = look - camera.position
+        # Set yaw/pitch explicitly (no roll) rather than using look_at.
+        camera.rotation = Vec3(math.degrees(math.atan2(-d.y, math.hypot(d.x, d.z))),
+                               math.degrees(math.atan2(d.x, d.z)), 0)
+
+    def _update_hud(self):
+        i = self.info
+        status = "ON ROAD" if i.on_road else "<red>OFF ROAD<default>"
+        self.hud.text = (
+            f"{status}\n"
+            f"speed   {i.speed * 3.6:6.1f} km/h\n"
+            f"offset  {i.lateral:+6.2f} m\n"
+            f"heading {math.degrees(i.heading_error):+6.1f} deg\n"
+            f"lap {i.lap}  {i.progress * 100:5.1f}%"
+        )
+
+
+def setup_scene(world: World) -> Game:
+    """Build lights, track, scenery and the game controller for ``world``."""
+    # Ursina's bundled GLSL 1.3/1.4 shaders don't compile on macOS OpenGL, so
+    # use Panda3D's fixed-function pipeline, which works everywhere. Ursina's
+    # scene fog is meant for its shaders; under fixed-function it paints all
+    # geometry black, so remove it.
+    Entity.default_shader = None
+    scene.clearFog()
+    window.color = color.rgb32(150, 190, 230)  # sky
+    sun = DirectionalLight(shadows=False)
+    sun.look_at(Vec3(1, -1.5, 1))
+    AmbientLight(color=color.rgba(0.5, 0.5, 0.55, 1))
+    camera.fov = 75
+    camera.clip_plane_far = 1500
+
+    build_track(world.track)
+    build_scenery(world.track)
+    return Game(world)
+
+
+def main() -> None:
+    app = Ursina(title="Self-driving sim", borderless=False, development_mode=False)
+    setup_scene(World())
+    app.run()
