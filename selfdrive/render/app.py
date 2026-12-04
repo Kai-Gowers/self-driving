@@ -79,28 +79,72 @@ def build_scenery(track, count: int = 140, seed: int = 7) -> None:
 
 
 class CarModel(Entity):
-    """Boxy car. Its origin is the rear axle, matching the bicycle model."""
+    """Low-poly hatchback. Its origin is the rear axle, matching the bicycle model.
+
+    Front wheels steer with the sim's wheel angle and all wheels spin with speed.
+    """
+
+    WHEEL_RADIUS = 0.34
+    WHEEL_WIDTH = 0.24
+    TRACK_HALF = 0.86  # lateral distance from centreline to wheel centre
+    REAR_OVERHANG = 0.85
+    FRONT_OVERHANG = 0.95
+
+    BODY = color.rgb32(30, 100, 200)
+    GLASS = color.rgb32(35, 45, 60)
+    TRIM = color.rgb32(40, 40, 45)
+    TIRE = color.rgb32(22, 22, 22)
+    HUB = color.rgb32(185, 185, 190)
 
     def __init__(self, wheelbase: float):
         super().__init__()
-        body = color.rgb32(200, 40, 40)
-        Entity(parent=self, model="cube", scale=(1.8, 0.6, 4.2), position=(0, 0.6, wheelbase / 2), color=body)
-        Entity(parent=self, model="cube", scale=(1.6, 0.5, 2.0), position=(0, 1.15, wheelbase / 2 - 0.3),
-               color=color.rgb32(60, 70, 90))
-        self.front_wheels = []
-        wheel = Cylinder(12, radius=0.38, height=0.3, direction=(1, 0, 0))
-        for side in (-0.95, 0.95):
-            for z in (0.0, wheelbase):
-                pivot = Entity(parent=self, position=(side, 0.38, z))
-                Entity(parent=pivot, model=wheel, x=-0.15, color=color.rgb32(25, 25, 25))
-                if z > 0:
-                    self.front_wheels.append(pivot)
+        rear, front = -self.REAR_OVERHANG, wheelbase + self.FRONT_OVERHANG
+        length, mid = front - rear, (front + rear) / 2
 
-    def sync(self, state) -> None:
+        def box(scale, pos, col):
+            return Entity(parent=self, model="cube", scale=scale, position=pos, color=col)
+
+        # Body, cabin (glass all round) and roof.
+        box((1.76, 0.5, length), (0, 0.62, mid), self.BODY)
+        box((1.56, 0.5, 2.0), (0, 1.12, mid - 0.25), self.GLASS)
+        box((1.6, 0.07, 1.65), (0, 1.40, mid - 0.3), self.BODY)
+        # Bumpers, grille, lights, mirrors.
+        for z in (rear - 0.03, front + 0.03):
+            box((1.8, 0.16, 0.12), (0, 0.42, z), self.TRIM)
+        box((0.6, 0.14, 0.03), (0, 0.62, front + 0.01), self.TRIM)
+        for x in (-0.58, 0.58):
+            box((0.42, 0.14, 0.04), (x, 0.74, front + 0.01), color.rgb32(255, 245, 200))
+            box((0.38, 0.12, 0.04), (x, 0.75, rear - 0.01), color.rgb32(230, 20, 20))
+        for x in (-0.95, 0.95):
+            box((0.16, 0.1, 0.2), (x, 0.98, mid + 0.75), self.BODY)
+
+        # Wheels: pivot (steering, about y) -> spinner (rolling, about x) -> tire + hub.
+        # Each wheel needs its own Mesh: a mesh instance can only be attached once.
+        self.front_pivots, self.spinners = [], []
+        r, w = self.WHEEL_RADIUS, self.WHEEL_WIDTH
+        for side in (-1, 1):
+            for z in (0.0, wheelbase):
+                pivot = Entity(parent=self, position=(side * self.TRACK_HALF, r, z))
+                spinner = Entity(parent=pivot)
+                Entity(parent=spinner, model=Cylinder(14, radius=r, height=w, start=-w / 2,
+                                                      direction=(1, 0, 0)),
+                       color=self.TIRE, double_sided=True)
+                Entity(parent=spinner, model=Cylinder(10, radius=r * 0.55, height=w + 0.02,
+                                                      start=-(w + 0.02) / 2, direction=(1, 0, 0)),
+                       color=self.HUB, double_sided=True)
+                Entity(parent=spinner, model="cube", scale=(w + 0.04, 0.07, r * 1.1), color=self.TRIM)
+                self.spinners.append(spinner)
+                if z > 0:
+                    self.front_pivots.append(pivot)
+
+    def sync(self, state, dt: float = 0.0) -> None:
         self.position = (state.x, 0, state.z)
         self.rotation_y = math.degrees(state.yaw)
-        for w in self.front_wheels:
-            w.rotation_y = math.degrees(state.steer)
+        for p in self.front_pivots:
+            p.rotation_y = math.degrees(state.steer)
+        spin = math.degrees(state.speed * dt / self.WHEEL_RADIUS)
+        for s in self.spinners:
+            s.rotation_x = (s.rotation_x + spin) % 360
 
 
 class Game(Entity):
@@ -123,7 +167,7 @@ class Game(Entity):
         while self.accumulator >= DT:
             self.info = self.world.step(throttle, steer, DT)
             self.accumulator -= DT
-        self.car_model.sync(self.world.car.state)
+        self.car_model.sync(self.world.car.state, time.dt)
         self._update_camera(min(1.0, time.dt * 5))
         self._update_hud()
 
