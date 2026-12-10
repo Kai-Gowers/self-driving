@@ -85,3 +85,84 @@ def test_reset_after_driving_far_reprojects():
     # the first step after reset continues from the start, not from where the car was
     info = w.step(0.5, 0.0)
     assert abs(info.distance) < 1.0
+
+
+# --- lap timing (on the small test loop, so laps are quick) ---
+
+from selfdrive.sim.track import Track  # noqa: E402
+
+
+def drive_until(w: World, laps: int):
+    """Steer-to-centre driver at ~12 m/s until ``laps`` laps are complete."""
+    info = w.info()
+    for _ in range(20000):
+        throttle = 0.5 if info.speed < 12 else 0.0
+        steer = max(-1.0, min(1.0, -0.3 * info.lateral - 1.5 * info.heading_error))
+        info = w.step(throttle, steer)
+        if info.lap == laps:
+            return info
+    raise AssertionError(f"did not complete {laps} laps")
+
+
+def test_lap_time_counts_up():
+    w = World(Track.test_loop())
+    for _ in range(60):
+        info = w.step(0.5, 0.0)
+    assert info.lap_time == pytest.approx(1.0, abs=1e-9)
+
+
+def test_first_lap_is_timed_but_not_best():
+    w = World(Track.test_loop())
+    info = drive_until(w, laps=1)
+    assert info.lap == 1 and info.last_lap_time > 10 and info.best_lap_time is None
+
+
+def test_flying_lap_sets_best_and_lap_time_restarts():
+    w = World(Track.test_loop())
+    standing = drive_until(w, laps=1).last_lap_time
+    info = drive_until(w, laps=2)
+    assert info.best_lap_time == info.last_lap_time
+    assert info.best_lap_time < standing  # flying lap beats the standing start
+    assert info.lap_time < 0.1  # just crossed the line
+
+
+def test_best_keeps_the_fastest_flying_lap():
+    w = World(Track.test_loop())
+    drive_until(w, laps=3)
+    laps = w.lap_times
+    assert len(laps) == 3 and w.info().best_lap_time == min(laps[1:])
+
+
+def test_reset_keeps_best_clears_current_and_last():
+    w = World(Track.test_loop())
+    drive_until(w, laps=2)
+    best = w.info().best_lap_time
+    for _ in range(300):
+        w.step(0.5, 0.0)
+    info = w.reset()
+    assert info.best_lap_time == best
+    assert info.last_lap_time is None and info.lap_time == 0.0 and info.lap == 0
+
+
+def test_new_world_has_no_best():
+    info = World(Track.test_loop()).info()
+    assert info.best_lap_time is None and info.last_lap_time is None and info.lap_time == 0.0
+
+
+def test_reversing_over_the_line_does_not_add_a_lap():
+    w = World(Track.test_loop())
+    pts = w.track.points
+    n = len(pts)
+
+    def visit(idxs):  # teleport along the centre line
+        for i in idxs:
+            w.car.state.x, w.car.state.z = pts[i % n]
+            info = w.step(0.0, 0.0)
+        return info
+
+    info = visit(range(1, n + 5))  # once round, just past the line
+    assert info.lap == 1
+    first = info.last_lap_time
+    visit(range(n + 5, n - 10, -1))  # back over the line
+    info = visit(range(n - 10, n + 10))  # forward over it again
+    assert info.lap == 1 and info.last_lap_time == first
