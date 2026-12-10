@@ -1,6 +1,7 @@
 import math
 import sys
 
+import numpy as np
 import pytest
 
 from selfdrive.sim.world import World
@@ -26,16 +27,56 @@ def test_driving_forward_makes_progress():
     assert info.lap == 0
 
 
-def test_grass_slows_the_car():
-    w = World()
+def _off_track_at_speed(w, kmh, offset=30.0):
     s = w.car.state
     rx, rz = w.track.right_normals[0]
-    s.x, s.z = s.x + 20 * rx, s.z + 20 * rz  # well off the road
-    s.speed = 25.0
-    for _ in range(180):
-        info = w.step(1.0, 0.0, DT)
+    s.x, s.z = s.x + offset * rx, s.z + offset * rz
+    s.speed = kmh / 3.6
+
+
+def test_grass_slows_a_fast_car_but_not_dead():
+    w = World()
+    _off_track_at_speed(w, 300)
+    for _ in range(60):
+        info = w.step(0.0, 0.0)
+    assert not info.on_road and 200 < info.speed * 3.6 < 295
+
+
+def test_grass_slows_more_than_track():
+    on, off = World(), World()
+    on.car.state.speed = 300 / 3.6
+    _off_track_at_speed(off, 300)
+    for _ in range(60):
+        a, b = on.step(0.0, 0.0), off.step(0.0, 0.0)
+    assert a.on_road and not b.on_road
+    assert a.speed * 3.6 > b.speed * 3.6 + 5
+
+
+def test_grass_halves_cornering_grip():
+    w = World()
+    _off_track_at_speed(w, 150)
+    w.step(0.0, 0.0)  # now known to be on grass
+    for _ in range(30):
+        v0 = w.car.state.speed
+        info = w.step(0.0, 1.0)
+        assert abs(w.car.state.a_lat) <= 0.5 * w.car.grip_limit(v0) + 1e-6
     assert not info.on_road
-    assert info.speed <= w.grass_max_speed + 0.5
+
+
+def test_reports_g_forces():
+    w = World()
+    for _ in range(30):
+        info = w.step(1.0, 0.0)
+    assert info.longitudinal_g > 1.0 and info.lateral_g == 0.0
+
+
+def test_reset_zeros_speed_steer_and_g():
+    w = World()
+    for _ in range(120):
+        w.step(1.0, 1.0)
+    info = w.reset()
+    assert info.speed == 0.0 and w.car.state.steer == 0.0
+    assert info.lateral_g == 0.0 and info.longitudinal_g == 0.0
 
 
 def test_reset_restores_start():
@@ -167,3 +208,34 @@ def test_reversing_over_the_line_does_not_add_a_lap():
     visit(range(n + 5, n - 10, -1))  # back over the line
     info = visit(range(n - 10, n + 10))  # forward over it again
     assert info.lap == 1 and info.last_lap_time == first
+
+
+def test_lap_crossing_is_interpolated():
+    w = World(Track.test_loop())
+    pts = w.track.points
+    n = len(pts)
+    mids = (pts + np.roll(pts, -1, axis=0)) / 2  # step k+1 teleports to the middle of segment k
+    for k in range(n + 2):
+        w.car.state.x, w.car.state.z = mids[k % n]
+        info = w.step(0.0, 0.0)
+        if info.lap == 1:
+            break
+    assert info.last_lap_time == pytest.approx((n + 0.5) * DT, abs=1e-3)  # untimed: (n+1)*DT
+
+
+def test_crossing_time_stays_within_the_step():
+    w = World(Track.test_loop())
+    pts = w.track.points
+    n = len(pts)
+    times = []
+    for i in (n // 3, 2 * n // 3, 5):  # big jumps (< half a lap each); the last crosses the line
+        w.car.state.x, w.car.state.z = pts[i]
+        info = w.step(0.0, 0.0)
+        times.append(w.time)
+    assert info.lap == 1
+    assert times[1] <= info.last_lap_time <= times[2]
+    # reversing back over the line and forward again records nothing new
+    for i in (n - 5, 5):
+        w.car.state.x, w.car.state.z = pts[i]
+        info = w.step(0.0, 0.0)
+    assert info.lap == 1 and len(w.lap_times) == 1
