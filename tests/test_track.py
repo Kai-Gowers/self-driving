@@ -99,3 +99,34 @@ def test_heading_at_matches_projection_and_wraps(silverstone):
         assert silverstone.heading_at(s) == pytest.approx(silverstone.project(x, z).heading, abs=0.05)
     assert silverstone.heading_at(silverstone.length + 10) == pytest.approx(
         silverstone.heading_at(10), abs=1e-9)
+
+
+def test_far_off_track_falls_back_to_full_search(silverstone):
+    i = 1000
+    x, z = silverstone.points[i]
+    rx, rz = silverstone.right_normals[i]
+    px, pz = x + 60 * rx, z + 60 * rz
+    assert silverstone.project(px, pz, hint=i) == silverstone.project(px, pz)
+
+
+def test_stale_hint_still_finds_the_right_place(silverstone):
+    x, z = silverstone.points[3000]
+    assert silverstone.project(x, z, hint=200).index == silverstone.project(x, z).index
+
+
+def test_hint_near_the_wrap_around(silverstone):
+    n = len(silverstone.points)
+    x, z = silverstone.points[3]
+    assert silverstone.project(x, z, hint=n - 5) == silverstone.project(x, z)
+
+
+def test_full_search_matches_brute_force_everywhere(silverstone):
+    rng = np.random.default_rng(0)
+    lo, hi = silverstone.points.min(axis=0) - 100, silverstone.points.max(axis=0) + 100
+    seg = np.roll(silverstone.points, -1, axis=0) - silverstone.points
+    for x, z in rng.uniform(lo, hi, size=(300, 2)):
+        rel = np.array([x, z]) - silverstone.points
+        t = np.clip((rel * seg).sum(1) / (seg * seg).sum(1), 0, 1)
+        d = np.linalg.norm(rel - seg * t[:, None], axis=1)
+        p = silverstone.project(x, z)
+        assert d[p.index] - d.min() < 1e-9  # the chosen segment is (one of) the nearest

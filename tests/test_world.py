@@ -60,3 +60,28 @@ def test_lap_counts_after_full_loop():
 
 def test_sim_does_not_import_ursina():
     assert "ursina" not in sys.modules
+
+
+def test_windowed_projection_agrees_with_full_search_along_a_drive():
+    w = World()  # Silverstone
+    hint, info = None, w.info()
+    for _ in range(3000):  # steer-to-centre driver
+        steer = max(-1.0, min(1.0, -0.3 * info.lateral - 1.5 * info.heading_error))
+        info = w.step(0.7, steer)
+        s = w.car.state
+        a, b = w.track.project(s.x, s.z), w.track.project(s.x, s.z, hint=hint)
+        assert b.index == a.index and b.lateral == pytest.approx(a.lateral, abs=1e-9)
+        hint = b.index
+    assert info.distance > 500  # it really drove round corners
+
+
+def test_reset_after_driving_far_reprojects():
+    w = World()
+    for _ in range(1200):
+        w.step(0.8, 0.0)  # drives off and across grass
+    info = w.reset()
+    assert min(info.s, w.track.length - info.s) < 1.0
+    assert info.distance == 0.0 and info.on_road
+    # the first step after reset continues from the start, not from where the car was
+    info = w.step(0.5, 0.0)
+    assert abs(info.distance) < 1.0

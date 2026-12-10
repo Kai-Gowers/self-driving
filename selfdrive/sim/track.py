@@ -63,6 +63,23 @@ class Track:
         self.cum_length = self._cum_closed[:-1]
         self.length = float(self._cum_closed[-1])
         self._seg_heading = np.arctan2(self._seg_vec[:, 0], self._seg_vec[:, 1])
+        # Plain-float copies for the per-step windowed search (faster than numpy
+        # on a few dozen segments).
+        self._px, self._pz = self.points[:, 0].tolist(), self.points[:, 1].tolist()
+        self._vx, self._vz = self._seg_vec[:, 0].tolist(), self._seg_vec[:, 1].tolist()
+        self._len2 = (self._seg_len**2).tolist()
+        # Bounding circles over runs of CHUNK segments, so a full search can skip
+        # the parts of the lap that can't hold the nearest point.
+        starts = np.arange(0, n, self.CHUNK)
+        centres, radii = [], []
+        for a in starts:
+            pts = self.points[np.arange(a, min(a + self.CHUNK, n) + 1) % n]
+            c = pts.mean(axis=0)
+            centres.append(c)
+            radii.append(np.linalg.norm(pts - c, axis=1).max())
+        self._chunk_start = starts
+        self._chunk_centre = np.array(centres)
+        self._chunk_radius = np.array(radii)
 
         # Smooth per-point tangents/normals (central difference) for meshes.
         tangent = nxt - np.roll(self.points, 1, axis=0)
@@ -89,18 +106,63 @@ class Track:
         dense = _catmull_rom_closed(np.asarray(TEST_LOOP_CONTROL_POINTS, float), 60)
         return cls(resample_closed(dense, 1.0), 5.0, 5.0)
 
-    def project(self, x: float, z: float) -> Projection:
-        p = np.array([x, z])
-        rel = p - self.points
-        t = np.clip(np.einsum("ij,ij->i", rel, self._seg_vec) / self._seg_len**2, 0.0, 1.0)
-        closest = self.points + self._seg_vec * t[:, None]
-        i = int(np.argmin(np.einsum("ij,ij->i", p - closest, p - closest)))
-        return self._projection(x, z, i, float(t[i]))
+    # Windowed search around a hint: segments hint-BACK .. hint+AHEAD. If the
+    # nearest one there is further than FALLBACK metres away (stale hint, car far
+    # off the circuit), search the whole track instead.
+    WINDOW_BACK = 10
+    WINDOW_AHEAD = 30
+    FALLBACK = 20.0
+    CHUNK = 32
 
-    def _projection(self, x: float, z: float, i: int, t: float) -> Projection:
-        dx, dz = self._seg_vec[i] / self._seg_len[i]
-        ox = x - (self.points[i, 0] + self._seg_vec[i, 0] * t)
-        oz = z - (self.points[i, 1] + self._seg_vec[i, 1] * t)
+    def project(self, x: float, z: float, hint: int | None = None) -> Projection:
+        """Nearest point on the centerline to (x, z).
+
+        ``hint`` is the segment index of a recent projection (e.g. the previous
+        step's ``Projection.index``); it makes the search local and fast.
+        """
+        best_i, best_d2 = 0, math.inf
+        if hint is not None:
+            best_i, best_d2 = self._nearest_in_range(
+                x, z, hint - self.WINDOW_BACK, hint + self.WINDOW_AHEAD + 1)
+            if best_d2 <= self.FALLBACK**2:
+                return self._projection(x, z, best_i)
+        # Full search: visit chunks nearest-first, skipping any whose bounding
+        # circle is further away than the best segment found so far.
+        gap = np.hypot(self._chunk_centre[:, 0] - x, self._chunk_centre[:, 1] - z) - self._chunk_radius
+        for c in np.argsort(gap):
+            g = gap[c]
+            if g > 0 and g * g > best_d2:
+                break
+            a = int(self._chunk_start[c])
+            i, d2 = self._nearest_in_range(x, z, a, min(a + self.CHUNK, len(self._px)))
+            if d2 < best_d2:
+                best_i, best_d2 = i, d2
+        return self._projection(x, z, best_i)
+
+    def _nearest_in_range(self, x: float, z: float, start: int, stop: int) -> tuple[int, float]:
+        """Nearest segment among indices start..stop-1 (wrapping) and its squared distance."""
+        n = len(self._px)
+        px, pz, vx, vz, len2 = self._px, self._pz, self._vx, self._vz, self._len2
+        best_i, best_d2 = start % n, math.inf
+        for k in range(start, stop):
+            i = k % n
+            rx, rz = x - px[i], z - pz[i]
+            t = (rx * vx[i] + rz * vz[i]) / len2[i]
+            t = 0.0 if t < 0.0 else 1.0 if t > 1.0 else t
+            ex, ez = rx - vx[i] * t, rz - vz[i] * t
+            d2 = ex * ex + ez * ez
+            if d2 < best_d2:
+                best_i, best_d2 = i, d2
+        return best_i, best_d2
+
+    def _projection(self, x: float, z: float, i: int) -> Projection:
+        # Recompute t here in plain floats so windowed and full searches agree exactly.
+        vx, vz, length = self._vx[i], self._vz[i], self._seg_len[i]
+        t = ((x - self._px[i]) * vx + (z - self._pz[i]) * vz) / self._len2[i]
+        t = 0.0 if t < 0.0 else 1.0 if t > 1.0 else t
+        dx, dz = vx / length, vz / length
+        ox = x - (self._px[i] + vx * t)
+        oz = z - (self._pz[i] + vz * t)
         j = (i + 1) % len(self.points)
         return Projection(
             s=float(self._cum_closed[i] + t * self._seg_len[i]) % self.length,

@@ -39,7 +39,9 @@ class World:
     def reset(self) -> StepInfo:
         x, z, yaw = self.track.start_pose()
         self.car.state = CarState(x=x, z=z, yaw=yaw)
-        self._s = self.track.project(x, z).s
+        proj = self.track.project(x, z)  # full search: any old hint is stale
+        self._hint = proj.index
+        self._s = proj.s
         self._distance = 0.0
         return self.info()
 
@@ -47,7 +49,8 @@ class World:
         self.car.step(throttle, steer, dt)
 
         s = self.car.state
-        proj = self.track.project(s.x, s.z)
+        proj = self.track.project(s.x, s.z, hint=self._hint)
+        self._hint = proj.index
         if not self.track.on_road(proj) and abs(s.speed) > self.grass_max_speed:
             sign = 1.0 if s.speed > 0 else -1.0
             s.speed = sign * max(self.grass_max_speed, abs(s.speed) - self.grass_decel * dt)
@@ -64,7 +67,7 @@ class World:
 
     def info(self) -> StepInfo:
         s = self.car.state
-        return self._info(self.track.project(s.x, s.z))
+        return self._info(self.track.project(s.x, s.z, hint=self._hint))
 
     def _info(self, proj) -> StepInfo:
         s = self.car.state
