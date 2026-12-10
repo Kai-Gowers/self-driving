@@ -35,29 +35,30 @@ def _strip_mesh(left: np.ndarray, right: np.ndarray, y: float, quads) -> Mesh:
     return Mesh(vertices=verts, triangles=tris, normals=[UP] * len(verts))
 
 
-def _offset(track, d: float) -> np.ndarray:
-    return track.points + track.right_normals * d
+def _offset(track, d) -> np.ndarray:
+    """Points offset sideways by ``d`` metres (scalar or per-point array; + = right)."""
+    return track.points + track.right_normals * np.asarray(d, float).reshape(-1, 1)
 
 
 def build_track(track) -> None:
     n = len(track.points)
-    half = track.width / 2
+    left, right = -track.width_left, track.width_right
     every = range(n)
 
     Entity(model="plane", scale=(700, 1, 700), color=color.rgb32(88, 140, 70))
-    Entity(model=_strip_mesh(_offset(track, -half - 0.6), _offset(track, half + 0.6), ROAD_Y * 0.5,
+    Entity(model=_strip_mesh(_offset(track, left - 0.6), _offset(track, right + 0.6), ROAD_Y * 0.5,
                              every), color=color.rgb32(150, 140, 120), double_sided=True)  # shoulder
-    Entity(model=_strip_mesh(_offset(track, -half), _offset(track, half), ROAD_Y, every),
+    Entity(model=_strip_mesh(_offset(track, left), _offset(track, right), ROAD_Y, every),
            color=color.rgb32(55, 55, 60), double_sided=True)
 
     white, yellow = color.rgb32(235, 235, 235), color.rgb32(240, 200, 40)
-    for edge in (-half + 0.35, half - 0.35):  # solid edge lines
+    for edge in (left + 0.35, right - 0.35):  # solid edge lines
         Entity(model=_strip_mesh(_offset(track, edge - 0.12), _offset(track, edge + 0.12), MARK_Y,
                                  every), color=white, double_sided=True)
     dashes = [i for i in every if (i // 3) % 2 == 0]  # 3 m dash, 3 m gap
     Entity(model=_strip_mesh(_offset(track, -0.1), _offset(track, 0.1), MARK_Y, dashes),
            color=yellow, double_sided=True)
-    Entity(model=_strip_mesh(_offset(track, -half), _offset(track, half), MARK_Y + 0.01, [0]),
+    Entity(model=_strip_mesh(_offset(track, left), _offset(track, right), MARK_Y + 0.01, [0]),
            color=white, double_sided=True)  # start/finish line
 
 
@@ -68,7 +69,8 @@ def build_scenery(track, count: int = 140, seed: int = 7) -> None:
     placed = 0
     while placed < count:
         x, z = rng.uniform(lo_x, hi_x), rng.uniform(lo_z, hi_z)
-        if abs(track.project(x, z).lateral) < track.width / 2 + 4:
+        p = track.project(x, z)
+        if -p.width_left - 4 < p.lateral < p.width_right + 4:
             continue
         h = rng.uniform(3, 6)
         tree = Entity(position=(x, 0, z))

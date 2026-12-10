@@ -1,14 +1,18 @@
-"""Closed-loop road defined by a smooth centerline on the x/z ground plane."""
+"""Closed-loop circuit defined by a smooth centerline on the x/z ground plane."""
 
 from __future__ import annotations
 
 import math
+import os
 from dataclasses import dataclass
+from importlib.resources.abc import Traversable
 
 import numpy as np
 
-# A curvy, non-self-intersecting loop (x, z) in metres.
-DEFAULT_CONTROL_POINTS = [
+from .trackdata import load_csv, prepare_centerline, resample_closed, silverstone_resource
+
+# The original made-up loop (x, z) in metres: small and fast, kept for tests.
+TEST_LOOP_CONTROL_POINTS = [
     (0, -80), (60, -90), (110, -60), (120, 0), (90, 40), (100, 90),
     (50, 120), (-10, 100), (-40, 50), (-90, 60), (-120, 10),
     (-100, -50), (-50, -70),
@@ -20,6 +24,9 @@ class Projection:
     s: float  # distance along the centerline from the start, [0, length)
     lateral: float  # signed offset from centerline, positive = right of travel direction
     heading: float  # road direction at this point (same convention as car yaw)
+    index: int  # nearest centerline segment (points[index] -> points[index + 1])
+    width_left: float  # track width left of the centerline here, m
+    width_right: float  # track width right of the centerline here, m
 
 
 def _catmull_rom_closed(ctrl: np.ndarray, samples_per_seg: int) -> np.ndarray:
@@ -35,26 +42,19 @@ def _catmull_rom_closed(ctrl: np.ndarray, samples_per_seg: int) -> np.ndarray:
     return np.concatenate(out)
 
 
-def _resample_closed(dense: np.ndarray, spacing: float) -> np.ndarray:
-    closed = np.vstack([dense, dense[:1]])
-    seg = np.linalg.norm(np.diff(closed, axis=0), axis=1)
-    cum = np.concatenate([[0.0], np.cumsum(seg)])
-    n = max(8, int(round(cum[-1] / spacing)))
-    targets = np.linspace(0, cum[-1], n, endpoint=False)
-    return np.column_stack([np.interp(targets, cum, closed[:, 0]),
-                            np.interp(targets, cum, closed[:, 1])])
-
-
 class Track:
-    """A closed two-lane road. ``points`` is the evenly spaced centerline."""
+    """A closed circuit.
 
-    def __init__(self, control_points, width: float = 10.0, lanes: int = 2,
-                 spacing: float = 1.0):
-        ctrl = np.asarray(control_points, dtype=float)
-        self.width = width
-        self.lanes = lanes
-        self.lane_width = width / lanes
-        self.points = _resample_closed(_catmull_rom_closed(ctrl, 60), spacing)
+    ``points`` is the evenly spaced centerline (N, 2); ``width_left`` and
+    ``width_right`` (N,) are the track's extent either side of it, in metres.
+    """
+
+    def __init__(self, points: np.ndarray, width_left: np.ndarray | float,
+                 width_right: np.ndarray | float):
+        self.points = np.asarray(points, dtype=float)
+        n = len(self.points)
+        self.width_left = np.broadcast_to(np.asarray(width_left, float), (n,)).copy()
+        self.width_right = np.broadcast_to(np.asarray(width_right, float), (n,)).copy()
 
         nxt = np.roll(self.points, -1, axis=0)
         self._seg_vec = nxt - self.points
@@ -62,6 +62,7 @@ class Track:
         self._cum_closed = np.concatenate([[0.0], np.cumsum(self._seg_len)])
         self.cum_length = self._cum_closed[:-1]
         self.length = float(self._cum_closed[-1])
+        self._seg_heading = np.arctan2(self._seg_vec[:, 0], self._seg_vec[:, 1])
 
         # Smooth per-point tangents/normals (central difference) for meshes.
         tangent = nxt - np.roll(self.points, 1, axis=0)
@@ -70,8 +71,23 @@ class Track:
         self.right_normals = np.column_stack([tangent[:, 1], -tangent[:, 0]])
 
     @classmethod
+    def from_csv(cls, source: str | os.PathLike | Traversable) -> "Track":
+        """A circuit from a TUMFTM racetrack-database CSV, smoothed and at 1 m spacing."""
+        return cls(*prepare_centerline(*load_csv(source)))
+
+    @classmethod
+    def silverstone(cls) -> "Track":
+        return cls.from_csv(silverstone_resource())
+
+    @classmethod
     def default(cls) -> "Track":
-        return cls(DEFAULT_CONTROL_POINTS)
+        return cls.silverstone()
+
+    @classmethod
+    def test_loop(cls) -> "Track":
+        """The original 753 m made-up loop, 10 m wide."""
+        dense = _catmull_rom_closed(np.asarray(TEST_LOOP_CONTROL_POINTS, float), 60)
+        return cls(resample_closed(dense, 1.0), 5.0, 5.0)
 
     def project(self, x: float, z: float) -> Projection:
         p = np.array([x, z])
@@ -79,19 +95,35 @@ class Track:
         t = np.clip(np.einsum("ij,ij->i", rel, self._seg_vec) / self._seg_len**2, 0.0, 1.0)
         closest = self.points + self._seg_vec * t[:, None]
         i = int(np.argmin(np.einsum("ij,ij->i", p - closest, p - closest)))
+        return self._projection(x, z, i, float(t[i]))
 
+    def _projection(self, x: float, z: float, i: int, t: float) -> Projection:
         dx, dz = self._seg_vec[i] / self._seg_len[i]
-        off = p - closest[i]
-        lateral = float(off[0] * dz - off[1] * dx)  # dot with right normal (dz, -dx)
-        s = float(self._cum_closed[i] + t[i] * self._seg_len[i]) % self.length
-        return Projection(s=s, lateral=lateral, heading=math.atan2(dx, dz))
+        ox = x - (self.points[i, 0] + self._seg_vec[i, 0] * t)
+        oz = z - (self.points[i, 1] + self._seg_vec[i, 1] * t)
+        j = (i + 1) % len(self.points)
+        return Projection(
+            s=float(self._cum_closed[i] + t * self._seg_len[i]) % self.length,
+            lateral=float(ox * dz - oz * dx),  # dot with right normal (dz, -dx)
+            heading=math.atan2(dx, dz),
+            index=i,
+            width_left=float(self.width_left[i] + t * (self.width_left[j] - self.width_left[i])),
+            width_right=float(self.width_right[i] + t * (self.width_right[j] - self.width_right[i])),
+        )
+
+    @staticmethod
+    def on_road(p: Projection) -> bool:
+        return -p.width_left <= p.lateral <= p.width_right
 
     def is_on_road(self, x: float, z: float) -> bool:
-        return abs(self.project(x, z).lateral) <= self.width / 2
+        return self.on_road(self.project(x, z))
+
+    def heading_at(self, s: float) -> float:
+        """Road heading at arc length ``s`` (wraps around the lap)."""
+        i = int(np.searchsorted(self._cum_closed, s % self.length, side="right")) - 1
+        return float(self._seg_heading[min(i, len(self.points) - 1)])
 
     def start_pose(self) -> tuple[float, float, float]:
-        """(x, z, yaw) at the start line, centred in the right-hand lane."""
-        offset = self.right_normals[0] * self.lane_width / 2
-        x, z = self.points[0] + offset
-        dx, dz = self._seg_vec[0]
-        return float(x), float(z), math.atan2(dx, dz)
+        """(x, z, yaw) on the centerline at the start/finish line (point 0)."""
+        x, z = self.points[0]
+        return float(x), float(z), float(self._seg_heading[0])

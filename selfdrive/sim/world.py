@@ -32,7 +32,7 @@ class World:
     grass_decel = 20.0  # m/s^2
 
     def __init__(self, track: Track | None = None):
-        self.track = track or Track.default()
+        self.track = track or Track.silverstone()
         self.car = Car(CarState(0.0, 0.0, 0.0))
         self.reset()
 
@@ -48,7 +48,7 @@ class World:
 
         s = self.car.state
         proj = self.track.project(s.x, s.z)
-        if abs(proj.lateral) > self.track.width / 2 and abs(s.speed) > self.grass_max_speed:
+        if not self.track.on_road(proj) and abs(s.speed) > self.grass_max_speed:
             sign = 1.0 if s.speed > 0 else -1.0
             s.speed = sign * max(self.grass_max_speed, abs(s.speed) - self.grass_decel * dt)
 
@@ -70,7 +70,7 @@ class World:
         s = self.car.state
         err = (s.yaw - proj.heading + math.pi) % (2 * math.pi) - math.pi
         return StepInfo(
-            on_road=abs(proj.lateral) <= self.track.width / 2,
+            on_road=self.track.on_road(proj),
             lateral=proj.lateral,
             heading_error=err,
             s=proj.s,

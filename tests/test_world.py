@@ -1,17 +1,20 @@
 import math
 import sys
 
+import pytest
+
 from selfdrive.sim.world import World
 
 DT = 1 / 60
 
 
-def test_starts_on_road_in_right_lane():
+def test_starts_on_road_on_centreline():
     w = World()
     info = w.info()
     assert info.on_road
     assert info.speed == 0.0
-    assert math.isclose(info.lateral, w.track.lane_width / 2, abs_tol=0.1)
+    assert abs(info.lateral) < 0.1
+    assert w.track.length == pytest.approx(5887, abs=30)  # Silverstone by default
 
 
 def test_driving_forward_makes_progress():
