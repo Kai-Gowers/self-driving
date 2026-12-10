@@ -3,9 +3,8 @@
 A replica of the Silverstone circuit where a reinforcement-learning car will
 learn the racing line and try to set the fastest lap our car can manage.
 
-Now: Silverstone, built from real survey data, that you can drive yourself
-with lap timing. Next: tyre grip in the car model (a racing line only exists
-when corners are grip-limited), then the RL environment.
+Now: Silverstone, built from real survey data, and an F1 car with a grip
+limit that you can drive yourself, with lap timing. Next: the RL environment.
 
 ## Run
 
@@ -25,11 +24,28 @@ uv run python -m selfdrive
 | Esc | quit |
 
 The HUD shows speed, the current lap and its time, the last and best lap
-times, and lateral offset from the centre line (+ = right). Best lap counts
-flying laps only: the first lap after a reset starts from standstill, so it
-is never the best. Pressing R keeps your best lap. Driving onto the grass
-slows the car to 6 m/s. Top speed is 108 km/h for now, so a lap takes a few
-minutes.
+times, lateral and longitudinal g, and lateral offset from the centre line
+(+ = right). Best lap counts flying laps only: the first lap after a reset
+starts from standstill, so it is never the best. Pressing R keeps your best
+lap. Lap times are interpolated to the moment the car crosses the line.
+
+## The car
+
+A generic 2026-regulation F1 car (not any real team's): 3.4 m wheelbase,
+1.9 m wide, 800 kg. It reaches about 344 km/h, limited by power and drag
+rather than a cap, does 0–100 km/h in 2.5 s and brakes from 300 to 100 km/h
+in about 80 m.
+
+Grip grows with speed as downforce presses the car into the track: about
+2.2 g at 80 km/h, 4.3 g at 250 km/h. Braking, accelerating and cornering
+share that grip (a friction circle). Turn in too fast and the car runs
+wide (understeer); brake hard in a corner and it turns less. The grass
+halves the grip and adds drag.
+
+Keyboard steering is all-or-nothing, so the renderer scales it down with
+speed (full lock below 50 km/h, a quarter of lock at 300 km/h) to keep the
+car drivable. That's a keyboard aid only: the physics, and the RL agent
+later, get full steering authority.
 
 ## Track data
 
@@ -51,15 +67,20 @@ uv run pytest
 ## Layout
 
 - `selfdrive/sim/` — pure-Python simulation, no rendering imports:
-  `car.py` (kinematic bicycle model), `trackdata.py` + `tracks/` (circuit
+  `car.py` (F1 car: kinematic bicycle model with a grip limit), `trackdata.py` + `tracks/` (circuit
   data, loading and smoothing), `track.py` (centre line with per-point
   widths, projection / on-track queries; `Track.silverstone()` is the
   default, `Track.test_loop()` a small loop for tests), `world.py` (fixed
-  60 Hz step with lap timing, returns a `StepInfo`). This is what an RL
-  environment will wrap; on Silverstone it runs headless at roughly 130k
+  60 Hz step with lap timing, returns a `StepInfo`), `laptime.py`
+  (estimates the fastest lap along the centre line from the car's physics:
+  1:44.8 at Silverstone; a real racing line should be several seconds
+  quicker, and the 2026 British GP pole was 1:28.1). `World` is what an RL
+  environment will wrap; on Silverstone it runs headless at roughly 135k
   steps/s while the car is on track.
 - `selfdrive/render/` — Ursina front-end that only reads sim state;
-  `geometry.py` holds its testable track geometry (edges, kerbs, bounds).
+  `f1car.py` is the car model, `geometry.py` holds its testable track
+  geometry (edges, kerbs, bounds) and `controls.py` the keyboard mapping
+  and steering aid.
 
 ## macOS notes
 
