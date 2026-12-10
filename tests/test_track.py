@@ -138,3 +138,10 @@ def test_track_curvature_sign_and_size(silverstone):
     assert k[1050] < 0  # The Loop: left-hander
     assert k[890] > 0  # Village: right-hander
     assert np.abs(k[4300:4900]).max() < 1 / 300  # Hangar Straight
+
+
+@pytest.mark.parametrize("smoothing", [1, 2, 11, 20, 21])
+def test_curvature_any_window_size(silverstone, smoothing):
+    k = silverstone.curvature(smoothing)
+    assert k.shape == silverstone.points.shape[:1]
+    assert np.isfinite(k).all()

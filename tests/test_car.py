@@ -184,7 +184,8 @@ def test_reverse_steers_and_is_capped():
     run(car, -1.0, -1.0, seconds=10.0)
     assert car.state.speed >= -car.params.max_reverse_speed - 1e-6
     assert car.state.speed < 0
-    assert car.state.yaw != 0.0
+    # Reversing with the wheels turned left swings the nose right: yaw increases.
+    assert car.state.yaw > 1.0
     assert finite(car.state)
 
 

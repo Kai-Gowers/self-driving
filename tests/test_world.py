@@ -239,3 +239,12 @@ def test_crossing_time_stays_within_the_step():
         w.car.state.x, w.car.state.z = pts[i]
         info = w.step(0.0, 0.0)
     assert info.lap == 1 and len(w.lap_times) == 1
+
+
+def test_can_reverse_out_of_the_grass():
+    w = World()
+    _off_track_at_speed(w, 0)
+    for _ in range(120):
+        info = w.step(-1.0, 0.0)
+    assert not info.on_road
+    assert info.speed < -1.0

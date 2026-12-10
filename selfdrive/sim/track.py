@@ -187,7 +187,8 @@ class Track:
         step = np.linalg.norm(np.roll(self.points, -1, axis=0) - self.points, axis=1)
         k = np.gradient(h) / step
         w = smoothing
-        padded = np.concatenate([k[-(w // 2):], k, k[: w // 2]]) if w > 1 else k
+        before, after = w // 2, w - 1 - w // 2  # any window size, odd or even
+        padded = np.concatenate([k[len(k) - before:], k, k[:after]])
         return np.convolve(padded, np.ones(w) / w, mode="valid")
 
     def heading_at(self, s: float) -> float:

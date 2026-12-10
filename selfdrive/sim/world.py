@@ -64,7 +64,9 @@ class World:
         proj = self.track.project(s.x, s.z, hint=self._hint)
         self._hint = proj.index
         self._on_road = self.track.on_road(proj)
-        if not self._on_road and s.speed != 0.0:
+        # Grass drag only slows forward motion: it's stronger than reverse drive,
+        # so applying it backwards would leave a car stuck nose-first in the grass.
+        if not self._on_road and s.speed > 0.0:
             slowed = max(0.0, abs(s.speed) - self.GRASS_DRAG * dt)
             s.a_long += (slowed - abs(s.speed)) * math.copysign(1.0, s.speed) / dt
             s.speed = math.copysign(slowed, s.speed)
