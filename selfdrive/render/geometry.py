@@ -21,12 +21,7 @@ def edges(track, extra: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
 
 def curvature(track) -> np.ndarray:
     """Signed curvature (rad of heading per metre, + = right-hand bend) at each point."""
-    h = np.unwrap(np.arctan2(track.tangents[:, 0], track.tangents[:, 1]))
-    step = np.linalg.norm(np.roll(track.points, -1, axis=0) - track.points, axis=1)
-    k = np.gradient(h) / step
-    w = CURVATURE_SMOOTHING
-    padded = np.concatenate([k[-(w // 2):], k, k[: w // 2]])
-    return np.convolve(padded, np.ones(w) / w, mode="valid")
+    return track.curvature(CURVATURE_SMOOTHING)
 
 
 def kerb_runs(track, min_curvature: float = KERB_MIN_CURVATURE) -> list[tuple[int, int, int]]:

@@ -180,6 +180,16 @@ class Track:
     def is_on_road(self, x: float, z: float) -> bool:
         return self.on_road(self.project(x, z))
 
+    def curvature(self, smoothing: int = 11) -> np.ndarray:
+        """Signed curvature per point (rad of heading per metre, + = right-hand bend),
+        averaged over ``smoothing`` neighbouring points around the loop."""
+        h = np.unwrap(np.arctan2(self.tangents[:, 0], self.tangents[:, 1]))
+        step = np.linalg.norm(np.roll(self.points, -1, axis=0) - self.points, axis=1)
+        k = np.gradient(h) / step
+        w = smoothing
+        padded = np.concatenate([k[-(w // 2):], k, k[: w // 2]]) if w > 1 else k
+        return np.convolve(padded, np.ones(w) / w, mode="valid")
+
     def heading_at(self, s: float) -> float:
         """Road heading at arc length ``s`` (wraps around the lap)."""
         i = int(np.searchsorted(self._cum_closed, s % self.length, side="right")) - 1

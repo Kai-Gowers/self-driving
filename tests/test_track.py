@@ -130,3 +130,11 @@ def test_full_search_matches_brute_force_everywhere(silverstone):
         d = np.linalg.norm(rel - seg * t[:, None], axis=1)
         p = silverstone.project(x, z)
         assert d[p.index] - d.min() < 1e-9  # the chosen segment is (one of) the nearest
+
+
+def test_track_curvature_sign_and_size(silverstone):
+    k = silverstone.curvature()
+    assert k.shape == silverstone.points.shape[:1]
+    assert k[1050] < 0  # The Loop: left-hander
+    assert k[890] > 0  # Village: right-hander
+    assert np.abs(k[4300:4900]).max() < 1 / 300  # Hangar Straight
