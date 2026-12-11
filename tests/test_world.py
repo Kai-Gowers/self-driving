@@ -287,3 +287,32 @@ def test_wheel_check_matches_full_projection_in_tightest_corner():
         w.reset(pose=(x + nx * lat, z + nz * lat, yaw))
         exact = all(w.track.is_on_road(px, pz) for px, pz in w.car.wheel_points())
         assert w.info().wheels_on_road == exact
+
+
+def _start_at(w, s, speed):
+    i = int(s) % len(w.track.points)
+    x, z = w.track.points[i]
+    return w.reset(pose=(x, z, w.track.heading_at(s)), speed=speed)
+
+
+def test_reset_with_speed():
+    w = World()
+    info = _start_at(w, 1000.0, 40.0)
+    assert info.speed == 40.0 and info.lap == 0
+
+
+def test_random_start_counts_lap_at_the_line():
+    w = World()
+    _start_at(w, w.track.length - 30.0, 30.0)   # 30 m before the line
+    for _ in range(90):                          # 1.5 s at ~30 m/s: crosses it
+        info = w.step(0.2, 0.0)
+    assert info.lap == 1
+    assert info.best_lap_time is None            # partial first lap isn't flying
+
+
+def test_reversing_over_line_after_random_start_adds_no_lap():
+    w = World()
+    _start_at(w, 2.0, 0.0)                       # 2 m past the line
+    for _ in range(240):
+        info = w.step(-1.0, 0.0)                 # reverse back over it
+    assert info.lap == 0

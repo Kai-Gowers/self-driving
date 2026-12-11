@@ -43,13 +43,15 @@ class World:
         self.best_lap_time: float | None = None  # survives reset(); a new World starts fresh
         self.reset()
 
-    def reset(self, pose: tuple[float, float, float] | None = None) -> StepInfo:
+    def reset(self, pose: tuple[float, float, float] | None = None,
+              speed: float = 0.0) -> StepInfo:
         x, z, yaw = pose if pose is not None else self.track.start_pose()
-        self.car.state = CarState(x=x, z=z, yaw=yaw)
+        self.car.state = CarState(x=x, z=z, yaw=yaw, speed=speed)
         proj = self.track.project(x, z)  # full search: any old hint is stale
         self._hint = proj.index
         self._on_road = self.track.on_road(proj)
         self._s = proj.s
+        self._s_start = proj.s  # laps count at the start/finish line, not at the start pose
         self._distance = 0.0
         self.time = 0.0  # sim seconds since reset
         self._laps = 0  # high-water mark of completed laps
@@ -82,12 +84,13 @@ class World:
         self._s = proj.s
 
         self.time += dt
-        laps = math.floor(self._distance / self.track.length)
+        pos = self._s_start + self._distance  # arc length from the line, unwrapped
+        laps = math.floor(pos / self.track.length)
         if laps > self._laps:
             self._laps = laps
             # Interpolate when in this step the car crossed the line: at F1 speed
             # one tick is ~1.5 m, too coarse for comparing laps.
-            frac = (self._distance - laps * self.track.length) / ds if ds > 0 else 0.0
+            frac = (pos - laps * self.track.length) / ds if ds > 0 else 0.0
             t_cross = self.time - dt * min(1.0, max(0.0, frac))
             lap_time = t_cross - self._lap_start
             self._lap_start = t_cross
