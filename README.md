@@ -6,7 +6,9 @@ learn the racing line and try to set the fastest lap our car can manage.
 Now: Silverstone, built from real survey data, and an F1 car with a grip
 limit that you can drive yourself, with lap timing, and a reinforcement-learning
 environment (PPO) that trains an agent to hotlap it, watchable from the cockpit.
-Next: tuning the agent towards the benchmark lap (1:44.797).
+Best agent lap so far: **1:29.071** (run `silverstone-1`), against 1:44.797 for
+the centre line at the car's limit. Next: see whether more training or tuning
+closes the gap to the 2026 pole (1:28.1, a real car, so only a rough guide).
 
 ## Run
 
@@ -34,17 +36,39 @@ lap. Lap times are interpolated to the moment the car crosses the line.
 ## Train an agent
 
 ```sh
-uv run python -m selfdrive.rl.train --name NAME          # train a PPO agent
+uv run python -m selfdrive.rl.train --name NAME --crash-penalty 300  # train a PPO agent
 uv run python -m selfdrive.rl.evaluate runs/NAME/best.zip  # hotlap + racing-line PNG
 uv run python -m selfdrive --agent runs/NAME/best.zip    # watch it from the cockpit
 uv run tensorboard --logdir runs                         # training curves
 ```
 
 Runs go in `runs/NAME/` (git-ignored): `best.zip` (fastest hotlap so far),
-`best.json`, `latest.zip` and `tb/`. In agent mode the viewer drives the
+`best.json`, `latest.zip`, `vecnormalize.pkl` (reward-scaling stats for
+`--resume`), `config.json` (the settings used) and `tb/`. In agent mode the viewer drives the
 out-lap off-screen, then shows the flying lap live from the on-board camera.
 The HUD reports `OUT-LAP FAILED`, `OFF TRACK` or the final `HOTLAP` time.
 Keyboard driving is disabled; R restarts the hotlap, C cycles cameras.
+
+### First run: `silverstone-1`
+
+PPO, 8 environments, 150M steps (about 2.5 hours on a laptop CPU), crash
+penalty 300. Best clean flying lap **1:29.071**, 15.7 s faster than the
+centre-line estimate of 1:44.797.
+
+![Racing line of the 1:29.071 lap, coloured by speed](docs/img/silverstone-1-line.png)
+
+What it took:
+
+- **Reward normalisation.** Rewards are metres of progress, so returns run into
+  the hundreds. Without scaling them (`VecNormalize`, training only) the value
+  function never learned and the agent learned nothing.
+- **A large crash penalty.** At 50 or 100 the agent never braked: it reached
+  slow corners at about three times the speed it could take them and crashed.
+  At 300 it learned to brake and set clean laps within 3M steps (1:42.9 by
+  4.5M).
+- Most of the time came off in the first 10M steps (1:34). The last 100M
+  steps took about 3 s more. About one in eight evaluation laps during
+  training crashed. Only clean laps can become `best.zip`.
 
 ## The car
 
