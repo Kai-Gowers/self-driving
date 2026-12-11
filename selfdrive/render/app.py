@@ -1,4 +1,4 @@
-"""Ursina front-end: draws the World and lets a human drive with the keyboard.
+"""Ursina front-end: draws the World; a human drives it, or a trained policy flies a hotlap.
 
 The renderer only *reads* sim state; all physics happens in ``selfdrive.sim``.
 """
@@ -14,10 +14,12 @@ from ursina import (
     Vec3, application, camera, color, held_keys, lerp, scene, time, window,
 )
 
+from ..rl.driver import AgentDriver
+from ..rl.hotlap import drive_out_lap
 from ..sim.world import DT, World
 from .controls import read_controls, steer_assist
 from .f1car import F1CarModel
-from .geometry import KERB_MIN_CURVATURE, bounds, edges, format_lap, kerb_runs
+from .geometry import KERB_MIN_CURVATURE, bounds, edges, format_lap, kerb_runs, onboard_camera
 
 ROAD_Y = 0.02
 MARK_Y = 0.04
@@ -26,6 +28,7 @@ GROUND_MARGIN = 300  # m of grass around the circuit
 TREE_CLEARANCE = 8  # m from the track edge
 TOP_DOWN_HEIGHT = 120  # m
 UP = (0.0, 1.0, 0.0)
+CHASE, TOP_DOWN, ONBOARD = range(3)  # camera modes, cycled with C
 
 
 def _strip_mesh(left: np.ndarray, right: np.ndarray, y: float, quads) -> Mesh:
@@ -107,45 +110,77 @@ def build_scenery(track, count: int = 400, seed: int = 7) -> None:
 
 
 class Game(Entity):
-    def __init__(self, world: World):
+    def __init__(self, world: World, policy=None):
         super().__init__()
         self.world = world
+        self.policy = policy
+        self.driver = None
+        self.phase = "manual"  # agent mode: "driving" | "outlap_failed" | "crashed" | "finished"
         self.car_model = F1CarModel(world.car.params.wheelbase)
         self.accumulator = 0.0
         self.info = world.info()
-        self.top_down = False
+        self.camera_mode = ONBOARD if policy else CHASE
         self.hud = Text(position=window.top_left + Vec3(0.02, -0.02, 0), origin=(-0.5, 0.5), scale=1.1)
-        Text("Arrows/WASD drive   R reset   C camera   Esc quit",
+        keys = "R restart   C camera   Esc quit" if policy else "Arrows/WASD drive   R reset   C camera   Esc quit"
+        Text(keys,
              position=window.bottom_left + Vec3(0.02, 0.03, 0), origin=(-0.5, -0.5), scale=0.9)
+        if policy:
+            self._start_hotlap()
         self.car_model.sync(world.car.state)
         self._snap_camera()
 
+    def _start_hotlap(self):
+        """Reset and drive the out-lap off-screen, leaving the car on the line at speed."""
+        self.world.reset()
+        self.driver = AgentDriver(self.world, self.policy)
+        self.phase = "driving" if drive_out_lap(self.driver) else "outlap_failed"
+        self.info = self.world.info()
+        self.accumulator = 0.0
+
+    def _step_agent(self):
+        self.info = self.driver.step()
+        if self.driver.crashed:
+            self.phase = "crashed"
+        elif self.info.lap >= 2:
+            self.phase = "finished"
+
     def update(self):
-        throttle, steer = read_controls(held_keys)
         self.accumulator += min(time.dt, 0.25)
-        while self.accumulator >= DT:
-            assisted = steer_assist(steer, self.world.car.state.speed)
-            self.info = self.world.step(throttle, assisted, DT)
-            self.accumulator -= DT
+        if self.policy:
+            while self.accumulator >= DT and self.phase == "driving":
+                self._step_agent()
+                self.accumulator -= DT
+        else:
+            throttle, steer = read_controls(held_keys)
+            while self.accumulator >= DT:
+                assisted = steer_assist(steer, self.world.car.state.speed)
+                self.info = self.world.step(throttle, assisted, DT)
+                self.accumulator -= DT
         self.car_model.sync(self.world.car.state, time.dt)
         self._update_camera(min(1.0, time.dt * 5))
         self._update_hud()
 
     def input(self, key):
         if key == "r":
-            self.info = self.world.reset()
+            if self.policy:
+                self._start_hotlap()
+            else:
+                self.info = self.world.reset()
             self.car_model.sync(self.world.car.state)
             self._snap_camera()
         elif key == "c":
-            self.top_down = not self.top_down
+            self.camera_mode = (self.camera_mode + 1) % 3
             self._snap_camera()
         elif key == "escape":
             application.quit()
 
     def _camera_target(self):
         s = self.world.car.state
+        if self.camera_mode == ONBOARD:
+            eye, look = onboard_camera(s.x, s.z, s.yaw)
+            return Vec3(*eye), Vec3(*look)
         car = Vec3(s.x, 0, s.z)
-        if self.top_down:
+        if self.camera_mode == TOP_DOWN:
             return car + Vec3(0, TOP_DOWN_HEIGHT, -0.01), car
         fwd = Vec3(math.sin(s.yaw), 0, math.cos(s.yaw))
         return car - fwd * 8 + Vec3(0, 2.5, 0), car + fwd * 5 + Vec3(0, 0.6, 0)
@@ -161,11 +196,23 @@ class Game(Entity):
         camera.rotation = Vec3(math.degrees(math.atan2(-d.y, math.hypot(d.x, d.z))),
                                math.degrees(math.atan2(d.x, d.z)), 0)
 
+    def _banner(self) -> str:
+        """Agent-mode status line (with trailing newline); empty in keyboard mode or mid-lap."""
+        if self.phase == "outlap_failed":
+            return "<red>OUT-LAP FAILED<default>\n"
+        if self.phase == "crashed":
+            return "<red>OFF TRACK \u2014 hotlap failed<default>\n"
+        if self.phase == "finished":
+            return f"HOTLAP {format_lap(self.info.last_lap_time)}\n"
+        return ""
+
     def _update_hud(self):
         i = self.info
         status = "ON TRACK" if i.on_road else "<red>OFF TRACK<default>"
+        wheels = "wheels on" if i.wheels_on_road else "<red>wheels OFF<default>"
         self.hud.text = (
-            f"{status}\n"
+            f"{self._banner()}"
+            f"{status}   {wheels}\n"
             f"speed  {i.speed * 3.6:6.1f} km/h\n"
             f"lap {i.lap + 1:<3d} {format_lap(i.lap_time)}\n"
             f"last    {format_lap(i.last_lap_time)}\n"
@@ -175,7 +222,7 @@ class Game(Entity):
         )
 
 
-def setup_scene(world: World) -> Game:
+def setup_scene(world: World, policy=None) -> Game:
     """Build lights, track, scenery and the game controller for ``world``."""
     # Ursina's bundled GLSL 1.3/1.4 shaders don't compile on macOS OpenGL, so
     # use Panda3D's fixed-function pipeline, which works everywhere. Ursina's
@@ -193,15 +240,21 @@ def setup_scene(world: World) -> Game:
 
     build_track(world.track)
     build_scenery(world.track)
-    return Game(world)
+    return Game(world, policy)
 
 
-def main() -> None:
+def main(agent: str | None = None) -> None:
+    """Open the viewer; with ``agent`` (a PPO checkpoint path) watch it fly a hotlap."""
     from panda3d.core import loadPrcFileData
 
     # Ursina still compiles a few of its own GLSL shaders that macOS rejects;
     # we don't use them, so hide those (expected) compile errors.
     loadPrcFileData("", "notify-level-glgsg fatal")
+    policy = None
+    if agent:
+        from ..rl.hotlap import load_policy
+
+        policy = load_policy(agent)  # fail before opening a window
     app = Ursina(title="Self-driving sim", borderless=False, development_mode=False)
-    setup_scene(World())
+    setup_scene(World(), policy)
     app.run()

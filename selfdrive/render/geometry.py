@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 # Corners tighter than a 150 m radius get kerbs. Silverstone's straights stay
@@ -57,3 +59,12 @@ def format_lap(t: float | None) -> str:
         return "-:--.---"
     ms = int(round(t * 1000))
     return f"{ms // 60000}:{ms // 1000 % 60:02d}.{ms % 1000:03d}"
+
+
+def onboard_camera(x: float, z: float, yaw: float) -> tuple[tuple[float, float, float],
+                                                            tuple[float, float, float]]:
+    """Cockpit ``(eye, look_at)`` for a car at rear-axle ``(x, z)`` facing ``yaw`` (0 = +z)."""
+    fx, fz = math.sin(yaw), math.cos(yaw)
+    eye = (x + 1.55 * fx, 0.95, z + 1.55 * fz)
+    look = (eye[0] + 30 * fx, 0.6, eye[2] + 30 * fz)
+    return eye, look

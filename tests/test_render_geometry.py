@@ -1,10 +1,11 @@
+import math
 import subprocess
 import sys
 
 import numpy as np
 import pytest
 
-from selfdrive.render.geometry import KERB_MIN_CURVATURE, bounds, edges, format_lap, kerb_runs
+from selfdrive.render.geometry import KERB_MIN_CURVATURE, bounds, edges, format_lap, kerb_runs, onboard_camera
 from selfdrive.sim.track import Track
 
 
@@ -72,3 +73,11 @@ def test_geometry_does_not_import_ursina():
     code = "import sys, selfdrive.render.geometry; print('ursina' in sys.modules)"
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert out.stdout.strip() == "False"
+
+
+def test_onboard_camera_sits_in_cockpit_and_looks_ahead():
+    pos, look = onboard_camera(0.0, 0.0, 0.0)
+    assert pos == pytest.approx((0.0, 0.95, 1.55))
+    assert look == pytest.approx((0.0, 0.6, 31.55))
+    pos, _ = onboard_camera(0.0, 0.0, math.pi / 2)  # facing +x
+    assert pos[0] == pytest.approx(1.55) and pos[2] == pytest.approx(0.0, abs=1e-9)

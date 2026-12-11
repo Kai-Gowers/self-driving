@@ -4,7 +4,9 @@ A replica of the Silverstone circuit where a reinforcement-learning car will
 learn the racing line and try to set the fastest lap our car can manage.
 
 Now: Silverstone, built from real survey data, and an F1 car with a grip
-limit that you can drive yourself, with lap timing. Next: the RL environment.
+limit that you can drive yourself, with lap timing, and a reinforcement-learning
+environment (PPO) that trains an agent to hotlap it, watchable from the cockpit.
+Next: tuning the agent towards the benchmark lap (1:44.797).
 
 ## Run
 
@@ -20,7 +22,7 @@ uv run python -m selfdrive
 | Down / S | brake, then reverse |
 | Left / A, Right / D | steer |
 | R | reset to start line |
-| C | toggle chase / top-down camera |
+| C | cycle camera: chase / top-down / on-board |
 | Esc | quit |
 
 The HUD shows speed, the current lap and its time, the last and best lap
@@ -28,6 +30,21 @@ times, lateral and longitudinal g, and lateral offset from the centre line
 (+ = right). Best lap counts flying laps only: the first lap after a reset
 starts from standstill, so it is never the best. Pressing R keeps your best
 lap. Lap times are interpolated to the moment the car crosses the line.
+
+## Train an agent
+
+```sh
+uv run python -m selfdrive.rl.train --name NAME          # train a PPO agent
+uv run python -m selfdrive.rl.evaluate runs/NAME/best.zip  # hotlap + racing-line PNG
+uv run python -m selfdrive --agent runs/NAME/best.zip    # watch it from the cockpit
+uv run tensorboard --logdir runs                         # training curves
+```
+
+Runs go in `runs/NAME/` (git-ignored): `best.zip` (fastest hotlap so far),
+`best.json`, `latest.zip` and `tb/`. In agent mode the viewer drives the
+out-lap off-screen, then shows the flying lap live from the on-board camera.
+The HUD reports `OUT-LAP FAILED`, `OFF TRACK` or the final `HOTLAP` time.
+Keyboard driving is disabled; R restarts the hotlap, C cycles cameras.
 
 ## The car
 
@@ -79,7 +96,7 @@ uv run pytest
   steps/s while the car is on track.
 - `selfdrive/render/` — Ursina front-end that only reads sim state;
   `f1car.py` is the car model, `geometry.py` holds its testable track
-  geometry (edges, kerbs, bounds) and `controls.py` the keyboard mapping
+  geometry (edges, kerbs, bounds, on-board camera pose) and `controls.py` the keyboard mapping
   and steering aid.
 
 ## macOS notes
