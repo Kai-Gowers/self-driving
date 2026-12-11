@@ -24,7 +24,7 @@ class DriveEnv(gym.Env):
     metadata = {"render_modes": []}
 
     def __init__(self, track: Track | None = None, max_time: float = 150.0,
-                 crash_penalty: float = 50.0, action_repeat: int = 4,
+                 crash_penalty: float = 300.0, action_repeat: int = 4,
                  standstill_share: float = 0.1):
         self.world = World(track)
         self.observer = Observer(self.world.track)

@@ -46,8 +46,8 @@ class HotlapCallback(BaseCallback):
 
     def _evaluate(self) -> None:
         result = run_hotlap(model_policy(self.model))
+        self.logger.record("hotlap/crashed", 1 if result.crashed else 0)
         if result.lap_time is None:
-            self.logger.record("hotlap/crashed", 1)
             print(f"[{self.num_timesteps:>11,}] hotlap: crashed" if result.crashed
                   else f"[{self.num_timesteps:>11,}] hotlap: no lap", flush=True)
         else:
@@ -65,6 +65,20 @@ class HotlapCallback(BaseCallback):
             vec.save(str(self.run_dir / VECNORM))
 
 
+DEFAULT_CRASH_PENALTY = 300.0
+
+
+def resolve_crash_penalty(args, run_dir: Path) -> float:
+    """Penalty for this session: a resumed run keeps the one in its config.json."""
+    if not args.resume:
+        return DEFAULT_CRASH_PENALTY if args.crash_penalty is None else args.crash_penalty
+    saved = float(json.loads((run_dir / "config.json").read_text())["crash_penalty"])
+    if args.crash_penalty is not None and args.crash_penalty != saved:
+        raise SystemExit(f"{run_dir} was trained with --crash-penalty {saved:g}; "
+                         f"refusing to resume with {args.crash_penalty:g}")
+    return saved
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--name", required=True)
@@ -75,19 +89,24 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--resume", action="store_true",
                     help="continue an existing run from its latest.zip; --steps is then "
                          "the number of additional steps")
-    ap.add_argument("--crash-penalty", type=float, default=50.0,
-                    help="reward penalty when a wheel leaves the track")
+    ap.add_argument("--crash-penalty", type=float, default=None,
+                    help="reward penalty when a wheel leaves the track (default 300; "
+                         "50 and 100 never learned to brake); a resumed run keeps its own")
     args = ap.parse_args(argv)
 
     run_dir = args.runs_dir / args.name
     if run_dir.exists() and not args.resume:
         raise SystemExit(f"{run_dir} exists; pass --resume to continue it or pick another --name")
+    if args.resume and not (run_dir / "latest.zip").exists():
+        raise SystemExit(f"cannot resume: {run_dir / 'latest.zip'} not found")
+    crash_penalty = resolve_crash_penalty(args, run_dir)
     run_dir.mkdir(parents=True, exist_ok=True)
     if not args.resume:
         config = {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()}
+        config["crash_penalty"] = crash_penalty
         (run_dir / "config.json").write_text(json.dumps(config, indent=2))
 
-    make_env = functools.partial(DriveEnv, crash_penalty=args.crash_penalty)
+    make_env = functools.partial(DriveEnv, crash_penalty=crash_penalty)
     venv = VecMonitor(SubprocVecEnv([make_env for _ in range(args.envs)]))
     env = venv
     try:

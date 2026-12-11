@@ -1,4 +1,7 @@
 import json
+from types import SimpleNamespace
+
+import pytest
 
 from selfdrive.rl import evaluate, train
 from selfdrive.rl.hotlap import load_policy
@@ -52,3 +55,34 @@ def test_resumed_run_does_not_replace_best_with_slower_lap(tmp_path, monkeypatch
         cb._evaluate()
     assert saved == ["latest", "best", "latest"]
     assert json.loads((tmp_path / "best.json").read_text())["lap_time"] == 99.0
+
+
+TINY = ["--steps", "2048", "--envs", "2", "--eval-every", "100000"]
+
+
+def test_resume_keeps_the_runs_crash_penalty(tmp_path):
+    base = ["--name", "r", "--runs-dir", str(tmp_path)]
+    train.main(base + TINY + ["--crash-penalty", "75"])
+    cfg = tmp_path / "r" / "config.json"
+    before = cfg.read_text()
+    train.main(base + TINY + ["--resume"])
+    assert cfg.read_text() == before
+    ns = SimpleNamespace(resume=True, crash_penalty=None)
+    assert train.resolve_crash_penalty(ns, tmp_path / "r") == 75.0
+    ns.crash_penalty = 75.0
+    assert train.resolve_crash_penalty(ns, tmp_path / "r") == 75.0
+    fresh = SimpleNamespace(resume=False, crash_penalty=None)
+    assert train.resolve_crash_penalty(fresh, tmp_path / "x") == 300.0
+
+
+def test_resume_with_a_different_penalty_is_refused(tmp_path):
+    base = ["--name", "r", "--runs-dir", str(tmp_path)]
+    train.main(base + TINY + ["--crash-penalty", "75"])
+    with pytest.raises(SystemExit, match="crash-penalty"):
+        train.main(base + TINY + ["--resume", "--crash-penalty", "100"])
+
+
+def test_resume_of_a_missing_run_leaves_no_directory(tmp_path):
+    with pytest.raises(SystemExit, match="cannot resume"):
+        train.main(["--name", "nope", "--runs-dir", str(tmp_path), "--resume"] + TINY)
+    assert not (tmp_path / "nope").exists()
