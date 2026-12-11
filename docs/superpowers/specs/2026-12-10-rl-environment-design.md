@@ -223,3 +223,14 @@ It can be run on any checkpoint to watch the line improve over training.
   as existing World behaviour and tests stay as they are for `reset()`.
 - Penalty value tuning, reward scale.
 - Logging tool.
+
+## As built (2026-12-10)
+
+- Crash penalty is 300. Pilot runs at 50 and 100 never learned to brake; 300
+  gave clean laps from about 2.5M steps.
+- Reward normalisation is training-only: `VecNormalize(norm_obs=False,
+  norm_reward=True)`. Observations stay raw, so inference needs no saved
+  statistics. `VecMonitor` supplies episode stats.
+- `--crash-penalty` is recorded (resolved) in `config.json`; `--resume` reads
+  it back and refuses a conflicting explicit value.
+- First run, `silverstone-1`: 150M steps, best hotlap 1:29.071.
