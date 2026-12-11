@@ -1,0 +1,82 @@
+"""PPO training on Silverstone, with a periodic hotlap as the real yardstick."""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+from stable_baselines3 import PPO
+from stable_baselines3.common.callbacks import BaseCallback
+from stable_baselines3.common.vec_env import SubprocVecEnv
+
+from selfdrive.render.geometry import format_lap
+
+from .env import DriveEnv
+from .hotlap import model_policy, run_hotlap
+
+
+class HotlapCallback(BaseCallback):
+    """Every ``eval_every`` timesteps: hotlap the live policy, log it, save checkpoints."""
+
+    def __init__(self, run_dir: Path, eval_every: int):
+        super().__init__()
+        self.run_dir = run_dir
+        self.eval_every = eval_every
+        self.best = float("inf")
+        self._next = eval_every
+
+    def _on_step(self) -> bool:
+        if self.num_timesteps >= self._next:
+            self._next = self.num_timesteps + self.eval_every
+            self._evaluate()
+        return True
+
+    def _evaluate(self) -> None:
+        result = run_hotlap(model_policy(self.model))
+        if result.lap_time is None:
+            self.logger.record("hotlap/crashed", 1)
+            print(f"[{self.num_timesteps:>11,}] hotlap: crashed" if result.crashed
+                  else f"[{self.num_timesteps:>11,}] hotlap: no lap", flush=True)
+        else:
+            self.logger.record("hotlap/lap_time", result.lap_time)
+            print(f"[{self.num_timesteps:>11,}] hotlap: {format_lap(result.lap_time)}",
+                  flush=True)
+            if result.lap_time < self.best:
+                self.best = result.lap_time
+                self.model.save(self.run_dir / "best")
+        self.model.save(self.run_dir / "latest")
+
+
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--name", required=True)
+    ap.add_argument("--steps", type=int, default=30_000_000)
+    ap.add_argument("--envs", type=int, default=8)
+    ap.add_argument("--eval-every", type=int, default=500_000)
+    ap.add_argument("--runs-dir", type=Path, default=Path("runs"))
+    ap.add_argument("--resume", action="store_true",
+                    help="continue an existing run from its latest.zip")
+    args = ap.parse_args(argv)
+
+    run_dir = args.runs_dir / args.name
+    if run_dir.exists() and not args.resume:
+        raise SystemExit(f"{run_dir} exists; pass --resume to continue it or pick another --name")
+    run_dir.mkdir(parents=True, exist_ok=True)
+
+    env = SubprocVecEnv([DriveEnv for _ in range(args.envs)])
+    try:
+        if args.resume:
+            model = PPO.load(run_dir / "latest", env=env, device="cpu",
+                             tensorboard_log=str(run_dir / "tb"))
+        else:
+            model = PPO("MlpPolicy", env, gamma=0.99, n_steps=2048, batch_size=4096,
+                        tensorboard_log=str(run_dir / "tb"), device="cpu")
+        model.learn(args.steps, callback=HotlapCallback(run_dir, args.eval_every),
+                    reset_num_timesteps=not args.resume)
+        model.save(run_dir / "latest")
+    finally:
+        env.close()
+
+
+if __name__ == "__main__":
+    main()

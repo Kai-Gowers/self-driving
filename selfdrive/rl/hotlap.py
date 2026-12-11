@@ -14,6 +14,15 @@ from .driver import AgentDriver, Policy
 from .observation import OBS_SIZE
 
 
+def model_policy(model) -> Policy:
+    """A deterministic obs -> action function over a (possibly live) PPO model."""
+    def policy(obs: np.ndarray) -> np.ndarray:
+        action, _ = model.predict(obs, deterministic=True)
+        return action
+
+    return policy
+
+
 def load_policy(path: str | Path) -> Policy:
     """Load a saved PPO checkpoint as a deterministic obs -> action function."""
     from stable_baselines3 import PPO
@@ -24,11 +33,7 @@ def load_policy(path: str | Path) -> Policy:
         raise ValueError(f"checkpoint expects observations of shape {shape}, "
                          f"this code produces ({OBS_SIZE},)")
 
-    def policy(obs: np.ndarray) -> np.ndarray:
-        action, _ = model.predict(obs, deterministic=True)
-        return action
-
-    return policy
+    return model_policy(model)
 
 
 def drive_out_lap(driver: AgentDriver, max_time: float = 200.0) -> bool:
