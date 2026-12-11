@@ -1,13 +1,17 @@
+import json
+
 from selfdrive.rl import evaluate, train
 from selfdrive.rl.hotlap import load_policy
 
 
 def test_training_smoke_and_refusal_to_overwrite(tmp_path):
     args = ["--name", "smoke", "--steps", "4096", "--envs", "2",
-            "--eval-every", "2048", "--runs-dir", str(tmp_path)]
+            "--eval-every", "2048", "--runs-dir", str(tmp_path), "--crash-penalty", "75"]
     train.main(args)
     latest = tmp_path / "smoke" / "latest.zip"
     assert latest.exists()
+    config = json.loads((tmp_path / "smoke" / "config.json").read_text())
+    assert config["crash_penalty"] == 75.0
     assert callable(load_policy(latest))
     assert (tmp_path / "smoke" / "vecnormalize.pkl").exists()
     from tensorboard.backend.event_processing.event_accumulator import EventAccumulator

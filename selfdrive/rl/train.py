@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 from pathlib import Path
 
@@ -74,14 +75,20 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--resume", action="store_true",
                     help="continue an existing run from its latest.zip; --steps is then "
                          "the number of additional steps")
+    ap.add_argument("--crash-penalty", type=float, default=50.0,
+                    help="reward penalty when a wheel leaves the track")
     args = ap.parse_args(argv)
 
     run_dir = args.runs_dir / args.name
     if run_dir.exists() and not args.resume:
         raise SystemExit(f"{run_dir} exists; pass --resume to continue it or pick another --name")
     run_dir.mkdir(parents=True, exist_ok=True)
+    if not args.resume:
+        config = {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()}
+        (run_dir / "config.json").write_text(json.dumps(config, indent=2))
 
-    venv = VecMonitor(SubprocVecEnv([DriveEnv for _ in range(args.envs)]))
+    make_env = functools.partial(DriveEnv, crash_penalty=args.crash_penalty)
+    venv = VecMonitor(SubprocVecEnv([make_env for _ in range(args.envs)]))
     env = venv
     try:
         # Reward normalisation is training-only; observations stay raw.
