@@ -53,7 +53,7 @@ class DriveEnv(gym.Env):
             hi = track.width_right[i] - EDGE_MARGIN
             lateral = rng.uniform(lo, hi)
             x, z = track.points[i] + lateral * track.right_normals[i]
-            yaw = track._seg_heading[i] + rng.uniform(-0.05, 0.05)
+            yaw = track.heading_at(track.cum_length[i]) + rng.uniform(-0.05, 0.05)
             speed = rng.uniform(0.5, 1.0) * float(self._speeds[i])
             self.world.reset((float(x), float(z), float(yaw)), speed)
             if self.world.wheels_on_road():
