@@ -17,3 +17,26 @@ def test_training_smoke_and_refusal_to_overwrite(tmp_path):
         raise AssertionError("second run should refuse to overwrite")
     evaluate.main([str(latest), "--out", str(tmp_path / "out.png")])
     assert (tmp_path / "out.png").exists()
+
+
+def test_resumed_run_does_not_replace_best_with_slower_lap(tmp_path, monkeypatch):
+    import json
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from selfdrive.rl.hotlap import HotlapResult
+
+    (tmp_path / "best.json").write_text(json.dumps({"lap_time": 100.0, "timesteps": 1}))
+    cb = train.HotlapCallback(tmp_path, eval_every=1)
+    assert cb.best == 100.0
+    saved = []
+    cb.model = SimpleNamespace(save=lambda p: saved.append(p.name),
+                              logger=SimpleNamespace(record=lambda *a: None))
+    cb.num_timesteps = 5
+    e = np.empty(0)
+    for lap in (101.0, 99.0):
+        monkeypatch.setattr(train, "run_hotlap", lambda *a, lap=lap: HotlapResult(lap, False, e, e, e))
+        cb._evaluate()
+    assert saved == ["latest", "best", "latest"]
+    assert json.loads((tmp_path / "best.json").read_text())["lap_time"] == 99.0

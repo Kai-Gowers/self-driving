@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 
 from stable_baselines3 import PPO
@@ -22,8 +23,15 @@ class HotlapCallback(BaseCallback):
         super().__init__()
         self.run_dir = run_dir
         self.eval_every = eval_every
-        self.best = float("inf")
+        self.best = self._saved_best()
         self._next = eval_every
+
+    def _saved_best(self) -> float:
+        """Fastest lap recorded by an earlier session of this run, else infinity."""
+        try:
+            return float(json.loads((self.run_dir / "best.json").read_text())["lap_time"])
+        except FileNotFoundError:
+            return float("inf")
 
     def _on_step(self) -> bool:
         if self.num_timesteps >= self._next:
@@ -44,6 +52,8 @@ class HotlapCallback(BaseCallback):
             if result.lap_time < self.best:
                 self.best = result.lap_time
                 self.model.save(self.run_dir / "best")
+                (self.run_dir / "best.json").write_text(json.dumps(
+                    {"lap_time": result.lap_time, "timesteps": self.num_timesteps}))
         self.model.save(self.run_dir / "latest")
 
 
@@ -55,7 +65,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--eval-every", type=int, default=500_000)
     ap.add_argument("--runs-dir", type=Path, default=Path("runs"))
     ap.add_argument("--resume", action="store_true",
-                    help="continue an existing run from its latest.zip")
+                    help="continue an existing run from its latest.zip; --steps is then "
+                         "the number of additional steps")
     args = ap.parse_args(argv)
 
     run_dir = args.runs_dir / args.name
