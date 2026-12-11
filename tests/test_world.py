@@ -316,3 +316,25 @@ def test_reversing_over_line_after_random_start_adds_no_lap():
     for _ in range(240):
         info = w.step(-1.0, 0.0)                 # reverse back over it
     assert info.lap == 0
+
+
+def test_random_start_then_first_full_lap_is_timed_line_to_line():
+    from tests.helpers import centreline_follower
+    w = World()
+    _start_at(w, w.track.length - 200.0, 15.0)
+    info, crossings = w.info(), []
+    for k in range(40000):
+        throttle, steer = centreline_follower(info)
+        before = info.lap
+        info = w.step(throttle, steer)
+        if info.lap > before:
+            crossings.append((k, info))
+            if len(crossings) == 2:
+                break
+    assert len(crossings) == 2
+    (k1, first), (k2, second) = crossings
+    assert first.best_lap_time is None            # partial lap: not a flying lap
+    assert first.last_lap_time < 60.0             # ~200 m, nowhere near a full lap
+    assert second.last_lap_time > 100.0           # the next lap is a full one
+    assert second.last_lap_time == pytest.approx((k2 - k1) / 60.0, abs=0.05)
+    assert second.best_lap_time == second.last_lap_time
