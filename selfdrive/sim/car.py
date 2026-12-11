@@ -38,6 +38,8 @@ class CarParams:
     rolling_resistance: float = 0.15  # m/s^2, constant while moving
     reverse_accel: float = 2.0  # m/s^2
     max_reverse_speed: float = 3.0  # m/s
+    rear_tyre_outer: float = 0.95  # m from the centreline to the rear tyres' outer edges
+    front_tyre_outer: float = 0.90  # m from the centreline to the front tyres' outer edges
 
 
 @dataclass
@@ -59,6 +61,18 @@ def _wrap_angle(a: float) -> float:
 class Car:
     state: CarState
     params: CarParams = field(default_factory=CarParams)
+
+    def wheel_points(self) -> list[tuple[float, float]]:
+        """World (x, z) of the four tyre outer edges: rear-left, rear-right, front-left, front-right."""
+        p, s = self.params, self.state
+        fx, fz = math.sin(s.yaw), math.cos(s.yaw)
+        rx, rz = math.cos(s.yaw), -math.sin(s.yaw)
+        out = []
+        for ahead, half in ((0.0, p.rear_tyre_outer), (p.wheelbase, p.front_tyre_outer)):
+            cx, cz = s.x + fx * ahead, s.z + fz * ahead
+            out.append((cx - rx * half, cz - rz * half))
+            out.append((cx + rx * half, cz + rz * half))
+        return out
 
     def grip_limit(self, speed: float, grip: float = 1.0) -> float:
         """Most acceleration (m/s^2, any direction) the tyres can give at ``speed``.

@@ -248,3 +248,42 @@ def test_can_reverse_out_of_the_grass():
         info = w.step(-1.0, 0.0)
     assert not info.on_road
     assert info.speed < -1.0
+
+
+def test_wheels_on_road_on_centreline():
+    assert World().info().wheels_on_road
+
+
+def test_wheel_over_edge_while_reference_point_still_on():
+    w = World()
+    p = w.track.project(*w.track.start_pose()[:2])
+    x, z, yaw = w.track.start_pose()
+    # Put the car's centre 0.5 m inside the right edge: rear-right tyre (0.95 m) is over.
+    nx, nz = w.track.right_normals[0]
+    off = p.width_right - 0.5
+    w.reset(pose=(x + nx * off, z + nz * off, yaw))
+    info = w.info()
+    assert info.on_road and not info.wheels_on_road
+
+
+def test_wheels_just_inside_edge_are_on():
+    w = World()
+    p = w.track.project(*w.track.start_pose()[:2])
+    x, z, yaw = w.track.start_pose()
+    nx, nz = w.track.right_normals[0]
+    off = p.width_right - 1.0
+    w.reset(pose=(x + nx * off, z + nz * off, yaw))
+    assert w.info().wheels_on_road
+
+
+def test_wheel_check_matches_full_projection_in_tightest_corner():
+    w = World()
+    k = w.track.curvature(11)
+    i = int(np.argmax(np.abs(k)))
+    x, z = w.track.points[i]
+    yaw = w.track.heading_at(w.track.cum_length[i])
+    for lat in np.linspace(-w.track.width_left[i] + 1.0, w.track.width_right[i] - 1.0, 9):
+        nx, nz = w.track.right_normals[i]
+        w.reset(pose=(x + nx * lat, z + nz * lat, yaw))
+        exact = all(w.track.is_on_road(px, pz) for px, pz in w.car.wheel_points())
+        assert w.info().wheels_on_road == exact

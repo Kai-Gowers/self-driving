@@ -17,7 +17,8 @@ DT = 1 / 60
 
 @dataclass(frozen=True)
 class StepInfo:
-    on_road: bool
+    on_road: bool  # the car's reference point (rear axle centre) is on the track
+    wheels_on_road: bool  # all four tyre outer edges are on the track
     lateral: float  # m from centerline, positive = right
     heading_error: float  # car yaw minus road heading, radians in [-pi, pi]
     s: float  # position along the track, m
@@ -42,8 +43,8 @@ class World:
         self.best_lap_time: float | None = None  # survives reset(); a new World starts fresh
         self.reset()
 
-    def reset(self) -> StepInfo:
-        x, z, yaw = self.track.start_pose()
+    def reset(self, pose: tuple[float, float, float] | None = None) -> StepInfo:
+        x, z, yaw = pose if pose is not None else self.track.start_pose()
         self.car.state = CarState(x=x, z=z, yaw=yaw)
         proj = self.track.project(x, z)  # full search: any old hint is stale
         self._hint = proj.index
@@ -96,6 +97,14 @@ class World:
                 self.best_lap_time = lap_time
         return self._info(proj)
 
+    def wheels_on_road(self) -> bool:
+        s = self.car.state
+        return self._wheels_on_road(self.track.project(s.x, s.z, hint=self._hint).index)
+
+    def _wheels_on_road(self, index: int) -> bool:
+        near = self.track.project_near
+        return all(self.track.on_road(near(x, z, index)) for x, z in self.car.wheel_points())
+
     def info(self) -> StepInfo:
         s = self.car.state
         return self._info(self.track.project(s.x, s.z, hint=self._hint))
@@ -105,6 +114,7 @@ class World:
         err = (s.yaw - proj.heading + math.pi) % (2 * math.pi) - math.pi
         return StepInfo(
             on_road=self.track.on_road(proj),
+            wheels_on_road=self._wheels_on_road(proj.index),
             lateral=proj.lateral,
             heading_error=err,
             s=proj.s,

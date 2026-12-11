@@ -139,6 +139,15 @@ class Track:
                 best_i, best_d2 = i, d2
         return self._projection(x, z, best_i)
 
+    def project_near(self, x: float, z: float, index: int, back: int = 4,
+                     ahead: int = 8) -> Projection:
+        """Nearest centerline point among segments index-back .. index+ahead only.
+
+        No fallback: for points known to be close to ``index`` (e.g. the car's tyres).
+        """
+        i, _ = self._nearest_in_range(x, z, index - back, index + ahead + 1)
+        return self._projection(x, z, i)
+
     def _nearest_in_range(self, x: float, z: float, start: int, stop: int) -> tuple[int, float]:
         """Nearest segment among indices start..stop-1 (wrapping) and its squared distance."""
         n = len(self._px)

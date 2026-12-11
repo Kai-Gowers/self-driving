@@ -145,3 +145,10 @@ def test_curvature_any_window_size(silverstone, smoothing):
     k = silverstone.curvature(smoothing)
     assert k.shape == silverstone.points.shape[:1]
     assert np.isfinite(k).all()
+
+
+def test_project_near_agrees_with_full_projection_near_hint():
+    t = Track.silverstone()
+    for i in range(0, len(t.points), 97):
+        x, z = t.points[i] + t.right_normals[i] * 2.0
+        assert t.project_near(x, z, i).s == pytest.approx(t.project(x, z).s, abs=1e-6)
