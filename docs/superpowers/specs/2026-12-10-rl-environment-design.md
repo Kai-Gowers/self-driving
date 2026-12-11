@@ -166,7 +166,11 @@ The agent acts at 15 Hz; each action is held for 4 World steps at 60 Hz.
 ### The hotlap (decided, details my call)
 Shared by evaluation, the PNG and the viewer so they all show one lap:
 1. Reset at the start line, stopped.
-2. The deterministic policy drives an **out-lap** to the line.
+2. The deterministic policy drives an **out-lap** to the line. Like real
+   qualifying, it's untimed and never shown: the user sees the car crossing
+   the line already at full speed (decided: out-lap kept rather than placing
+   the car before the last corner at a chosen speed, so the agent's own
+   driving sets its speed over the line).
 3. The **flying lap** is timed from that crossing to the next (World's
    interpolated lap timing).
 4. If any wheel leaves the track at any point, the hotlap failed.
