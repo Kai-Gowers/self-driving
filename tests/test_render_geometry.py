@@ -5,7 +5,7 @@ import sys
 import numpy as np
 import pytest
 
-from selfdrive.render.geometry import KERB_MIN_CURVATURE, bounds, edges, format_lap, kerb_runs, onboard_camera
+from selfdrive.render.geometry import KERB_MIN_CURVATURE, bounds, edges, format_lap, kerb_runs, onboard_camera, camera_smoothing, CHASE, TOP_DOWN, ONBOARD
 from selfdrive.sim.track import Track
 
 
@@ -81,3 +81,9 @@ def test_onboard_camera_sits_in_cockpit_and_looks_ahead():
     assert look == pytest.approx((0.0, 0.6, 31.55))
     pos, _ = onboard_camera(0.0, 0.0, math.pi / 2)  # facing +x
     assert pos[0] == pytest.approx(1.55) and pos[2] == pytest.approx(0.0, abs=1e-9)
+
+
+def test_only_the_chase_camera_is_eased():
+    assert camera_smoothing(CHASE, 1 / 60) == pytest.approx(5 / 60)
+    assert camera_smoothing(ONBOARD, 1 / 60) == 1.0
+    assert camera_smoothing(TOP_DOWN, 1 / 60) == 1.0

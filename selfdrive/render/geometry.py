@@ -12,6 +12,17 @@ KERB_MIN_CURVATURE = 1 / 150
 KERB_MIN_RUN = 5  # m; shorter runs are noise
 CURVATURE_SMOOTHING = 11  # points (~m) averaged when measuring curvature
 
+CHASE, TOP_DOWN, ONBOARD = range(3)  # camera modes, cycled with C
+
+
+def camera_smoothing(mode: int, dt: float) -> float:
+    """Fraction of the way the camera moves to its target this frame.
+
+    Only the chase camera is eased; the others are rigid, since easing a
+    camera that rides on (or hovers over) the car makes it trail at speed.
+    """
+    return min(1.0, dt * 5) if mode == CHASE else 1.0
+
 
 def edges(track, extra: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
     """Left and right edge polylines (N, 2), pushed outward by ``extra`` metres."""

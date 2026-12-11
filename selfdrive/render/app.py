@@ -19,7 +19,10 @@ from ..rl.hotlap import drive_out_lap
 from ..sim.world import DT, World
 from .controls import read_controls, steer_assist
 from .f1car import F1CarModel
-from .geometry import KERB_MIN_CURVATURE, bounds, edges, format_lap, kerb_runs, onboard_camera
+from .geometry import (
+    CHASE, KERB_MIN_CURVATURE, ONBOARD, TOP_DOWN, bounds, camera_smoothing, edges, format_lap,
+    kerb_runs, onboard_camera,
+)
 
 ROAD_Y = 0.02
 MARK_Y = 0.04
@@ -28,7 +31,6 @@ GROUND_MARGIN = 300  # m of grass around the circuit
 TREE_CLEARANCE = 8  # m from the track edge
 TOP_DOWN_HEIGHT = 120  # m
 UP = (0.0, 1.0, 0.0)
-CHASE, TOP_DOWN, ONBOARD = range(3)  # camera modes, cycled with C
 
 
 def _strip_mesh(left: np.ndarray, right: np.ndarray, y: float, quads) -> Mesh:
@@ -157,7 +159,7 @@ class Game(Entity):
                 self.info = self.world.step(throttle, assisted, DT)
                 self.accumulator -= DT
         self.car_model.sync(self.world.car.state, time.dt)
-        self._update_camera(min(1.0, time.dt * 5))
+        self._update_camera(camera_smoothing(self.camera_mode, time.dt))
         self._update_hud()
 
     def input(self, key):
