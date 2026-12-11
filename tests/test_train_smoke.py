@@ -9,6 +9,14 @@ def test_training_smoke_and_refusal_to_overwrite(tmp_path):
     latest = tmp_path / "smoke" / "latest.zip"
     assert latest.exists()
     assert callable(load_policy(latest))
+    assert (tmp_path / "smoke" / "vecnormalize.pkl").exists()
+    from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
+    tags = set()
+    for d in (tmp_path / "smoke" / "tb").iterdir():
+        acc = EventAccumulator(str(d))
+        acc.Reload()
+        tags |= set(acc.Tags()["scalars"])
+    assert "rollout/ep_rew_mean" in tags and "rollout/ep_len_mean" in tags
     try:
         train.main(args)
     except SystemExit as e:

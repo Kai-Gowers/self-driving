@@ -8,12 +8,16 @@ from pathlib import Path
 
 from stable_baselines3 import PPO
 from stable_baselines3.common.callbacks import BaseCallback
-from stable_baselines3.common.vec_env import SubprocVecEnv
+from stable_baselines3.common.vec_env import SubprocVecEnv, VecMonitor, VecNormalize
 
 from selfdrive.render.geometry import format_lap
 
 from .env import DriveEnv
 from .hotlap import model_policy, run_hotlap
+
+
+VECNORM = "vecnormalize.pkl"
+GAMMA = 0.99
 
 
 class HotlapCallback(BaseCallback):
@@ -55,6 +59,9 @@ class HotlapCallback(BaseCallback):
                 (self.run_dir / "best.json").write_text(json.dumps(
                     {"lap_time": result.lap_time, "timesteps": self.num_timesteps}))
         self.model.save(self.run_dir / "latest")
+        vec = getattr(self, "training_env", None)
+        if isinstance(vec, VecNormalize):
+            vec.save(str(self.run_dir / VECNORM))
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -74,17 +81,27 @@ def main(argv: list[str] | None = None) -> None:
         raise SystemExit(f"{run_dir} exists; pass --resume to continue it or pick another --name")
     run_dir.mkdir(parents=True, exist_ok=True)
 
-    env = SubprocVecEnv([DriveEnv for _ in range(args.envs)])
+    venv = VecMonitor(SubprocVecEnv([DriveEnv for _ in range(args.envs)]))
+    env = venv
     try:
+        # Reward normalisation is training-only; observations stay raw.
+        stats = run_dir / VECNORM
+        if args.resume and stats.exists():
+            env = VecNormalize.load(str(stats), venv)
+            env.training = True
+            env.norm_reward = True
+        else:
+            env = VecNormalize(venv, norm_obs=False, norm_reward=True, gamma=GAMMA)
         if args.resume:
             model = PPO.load(run_dir / "latest", env=env, device="cpu",
                              tensorboard_log=str(run_dir / "tb"))
         else:
-            model = PPO("MlpPolicy", env, gamma=0.99, n_steps=2048, batch_size=4096,
+            model = PPO("MlpPolicy", env, gamma=GAMMA, n_steps=2048, batch_size=4096,
                         tensorboard_log=str(run_dir / "tb"), device="cpu")
         model.learn(args.steps, callback=HotlapCallback(run_dir, args.eval_every),
                     reset_num_timesteps=not args.resume)
         model.save(run_dir / "latest")
+        env.save(str(stats))
     finally:
         env.close()
 
